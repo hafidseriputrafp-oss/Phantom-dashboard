@@ -1027,6 +1027,15 @@ function resetPreset() {
 
 /* ---------- Pengaturan dashboard ---------- */
 
+function bukaPengaturan() {
+  if (state.cfg) {
+    openSettings();
+    return;
+  }
+  PhantomToken.isiPengaturan();
+  if (!$("#settings").open) $("#settings").showModal();
+}
+
 function openSettings() {
   const form = $("#settings-form");
   const c = state.cfg;
@@ -1040,8 +1049,9 @@ function openSettings() {
   form.elements.theme.value = look.theme;
   form.elements.mode.value = look.mode;
   $("#settings-error").hidden = true;
+  PhantomToken.isiPengaturan();
   $("#settings").returnValue = "";
-  $("#settings").showModal();
+  if (!$("#settings").open) $("#settings").showModal();
 }
 
 function applySettings(form) {
@@ -1186,7 +1196,15 @@ function init() {
   bindCloudPill($("#cloud-pill"));
   bindEvents();
   startClock();
-  PhantomToken.mount({ onReady: start, onLock: lockDash });
+  PhantomToken.mount({
+    onReady: start,
+    onLock: lockDash,
+    openSettings: bukaPengaturan,
+    onTokenChanged: () => {
+      refreshValues();
+      refreshHistory();
+    },
+  });
 }
 
 init();

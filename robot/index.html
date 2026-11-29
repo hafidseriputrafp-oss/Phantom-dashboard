@@ -6,14 +6,20 @@
   <meta name="theme-color" content="#070b12">
   <meta name="mobile-web-app-capable" content="yes">
   <title>Phantom Kontrol</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="../icons/icon-192.png">
+  <link rel="apple-touch-icon" href="../icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="PHANTOM">
   <link rel="preconnect" href="https://industrial.api.ubidots.com" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Rajdhani:wght@500;600;700&display=swap">
-  <link rel="stylesheet" href="style.css?v=20261133">
+  <link rel="stylesheet" href="style.css?v=20261136">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js" defer></script>
-  <script src="../shared/token.js?v=20261133" defer></script>
-  <script src="app.js?v=20261133" defer></script>
+  <script src="../shared/pwa.js?v=20261136" defer></script>
+  <script src="../shared/token.js?v=20261136" defer></script>
+  <script src="app.js?v=20261136" defer></script>
 </head>
 <body>
 
@@ -87,6 +93,11 @@
           </div>
           <div class="web-last tiny" id="web-last">Belum ada kiriman dari robot.</div>
           <button type="button" class="btn mini" id="btn-hotspot" disabled>KIRIM HOTSPOT (cadangan)</button>
+        </div>
+        <div class="wifi card" id="wifi-card" role="group" aria-label="WiFi Robot">
+          <span id="wifi-sig" class="pill">WIFI ROBOT</span>
+          <div class="wifi-info tiny" id="wifi-info">Robot offline / belum mengirim status WiFi</div>
+          <button type="button" class="btn wifi-btn" id="btn-ganti-wifi">GANTI WIFI / TOKEN</button>
         </div>
         <button type="button" id="estop" class="estop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg> STOP DARURAT</button>
       </section>
@@ -170,9 +181,36 @@
         </fieldset>
       </div>
       <p id="settings-error" class="error" role="alert" hidden></p>
+      <fieldset class="field token-box">
+        <legend>Token Ubidots</legend>
+        <div class="with-btn">
+          <input id="set-token" type="password" placeholder="BBUS-xxxxxxxx" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Token Ubidots">
+          <button type="button" class="btn ghost" id="set-token-reveal">Lihat</button>
+        </div>
+        <button type="button" class="btn primary" id="set-token-test">Simpan &amp; tes</button>
+        <p id="set-token-msg" class="token-msg" role="status" hidden></p>
+        <p id="set-token-reminder" class="token-reminder" hidden></p>
+      </fieldset>
       <div class="dialog-actions">
         <button type="submit" value="save" class="btn primary">Simpan</button>
         <button type="submit" value="cancel" class="btn ghost" formnovalidate>Batal</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="ganti-wifi" class="sheet">
+    <form method="dialog">
+      <h2>Ganti WiFi / token robot?</h2>
+      <p>Robot akan berhenti dan membuka WiFi <b>PHANTOM-Setup</b> (password <b>phantom13</b>).</p>
+      <ol class="steps">
+        <li>Sambungkan HP ke PHANTOM-Setup</li>
+        <li>Buka 192.168.4.1 kalau halaman tidak muncul sendiri</li>
+        <li>Configure WiFi → pilih hotspot, isi password, isi Token Ubidots kalau ganti → Save</li>
+        <li>Robot restart dan online lagi</li>
+      </ol>
+      <div class="dialog-actions">
+        <button type="submit" value="ok" class="btn primary">Ya, buka PHANTOM-Setup</button>
+        <button type="submit" value="cancel" class="btn ghost">Batal</button>
       </div>
     </form>
   </dialog>

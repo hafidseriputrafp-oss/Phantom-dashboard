@@ -51,6 +51,7 @@ const MQTT_CONNECT_MS = 5000;
 const MQTT_ACK_MS = 1500;
 const CLAMP_NOTE_MS = 4000;
 const ROBOT_ONLINE_MS = 15000;
+const WIFI_STALE_MS = 90000;
 const ROBOT_LATE_MS = 60000;
 const STALE_MS = 20000;
 const CHART_POINTS = 60;
@@ -133,6 +134,7 @@ const state = {
   get token() { return PhantomToken.get(); },
   settings: loadSettings(),
   values: {},
+  wifiReq: 0,
   lastSeen: 0,
   firstSync: true,
   pollTimer: null,
@@ -186,6 +188,7 @@ function toast(message, isError = false) {
 }
 
 function setBanner(message, kind = "") {
+  if (kind === "auth" || kind === "ratelimit") message = "";
   const b = $("#banner");
   state.bannerKind = message ? kind : "";
   b.hidden = !message;
@@ -278,14 +281,12 @@ async function api(method, path, body, token = state.token) {
   } finally {
     clearTimeout(timer);
   }
+  if (token === state.token) PhantomToken.lapor(res.status);
   if (res.status === 429) {
     limiter.rateLimited(Number(res.headers.get("Retry-After")));
     throw new ApiError("ratelimit", 429);
   }
-  if (!res.ok) {
-    if (PhantomToken.isAuthStatus(res.status) && token === state.token) PhantomToken.expire();
-    throw new ApiError(kindFromStatus(res.status), res.status);
-  }
+  if (!res.ok) throw new ApiError(kindFromStatus(res.status), res.status);
   limiter.ok();
   const text = await res.text();
   return text ? JSON.parse(text) : null;
@@ -465,7 +466,7 @@ function showNet() {
     : "Perintah dikirim lewat REST API Ubidots";
 }
 
-const READ_VARS = ["suhu_objek", "hotspot", "fb_code", "fb_jenis", "fb_suhu", "speed", "lengan", "capit"];
+const READ_VARS = ["suhu_objek", "hotspot", "fb_code", "fb_jenis", "fb_suhu", "speed", "lengan", "capit", "wifi_rssi"];
 
 async function readValues(token) {
   if (state.readMode === "v2") {
@@ -476,7 +477,7 @@ async function readValues(token) {
         const out = {};
         for (const v of data.results) {
           const lv = v.lastValue;
-          if (lv && lv.value !== undefined && lv.value !== null) out[v.label] = { value: Number(lv.value), ts: Number(lv.timestamp) || 0 };
+          if (lv && lv.value !== undefined && lv.value !== null) out[v.label] = { value: Number(lv.value), ts: Number(lv.timestamp) || 0, ctx: lv.context || null };
         }
         return out;
       }
@@ -493,7 +494,7 @@ async function readValues(token) {
       .catch((e) => (e.kind === "notfound" ? null : Promise.reject(e)));
     const dot = r && r.results && r.results[0];
     if (dot) {
-      out[label] = { value: Number(dot.value), ts: Number(dot.timestamp) || 0 };
+      out[label] = { value: Number(dot.value), ts: Number(dot.timestamp) || 0, ctx: dot.context || null };
     }
   }
   return out;
@@ -1070,6 +1071,73 @@ function updateWeb() {
   btn.title = btn.disabled ? `Aktif saat robot online dan suhu ≥ ${state.settings.batas} °C` : "Minta robot kirim hotspot ke web dosen sekarang";
 }
 
+/* ---------- WiFi robot & ganti WiFi/token (lewat Ubidots: ganti_wifi = 1) ---------- */
+
+function sinyalWifi(rssi) {
+  if (rssi >= -60) return { bars: 4, text: "Kuat", cls: "good" };
+  if (rssi >= -68) return { bars: 3, text: "Sedang", cls: "warn" };
+  if (rssi >= -75) return { bars: 2, text: "Sedang", cls: "warn" };
+  return { bars: 1, text: "Lemah", cls: "bad" };
+}
+
+function updateWifi() {
+  const d = state.values.wifi_rssi;
+  const pill = $("#wifi-sig");
+  const info = $("#wifi-info");
+  pill.className = "pill";
+  info.className = "wifi-info tiny";
+  if (state.wifiReq && Date.now() - state.wifiReq > 600000) state.wifiReq = 0;
+  const baru = d && d.ts > state.wifiReq;
+  if (state.wifiReq && baru) {
+    state.wifiReq = 0;
+    toast("Robot online lagi");
+  }
+  if (state.wifiReq) {
+    pill.textContent = "WIFI · SETUP";
+    pill.classList.add("warn");
+    info.classList.add("wait");
+    info.textContent = `⏳ Menunggu robot... (${ago(Date.now() - state.wifiReq).replace(" lalu", "")}) — isi PHANTOM-Setup di HP`;
+    return;
+  }
+  if (!d || Date.now() - d.ts > WIFI_STALE_MS) {
+    pill.textContent = "WIFI · OFFLINE";
+    pill.classList.add("bad");
+    info.classList.add("off");
+    info.textContent = "Robot offline / belum mengirim status WiFi";
+    return;
+  }
+  const rssi = Math.round(d.value);
+  const sig = sinyalWifi(rssi);
+  pill.classList.add(sig.cls);
+  pill.innerHTML = "";
+  const bars = document.createElement("span");
+  bars.className = `bars b${sig.bars}`;
+  bars.innerHTML = "<i></i><i></i><i></i><i></i>";
+  bars.setAttribute("aria-hidden", "true");
+  pill.append(document.createTextNode("WIFI "), bars, document.createTextNode(`${sig.text} ${rssi} dBm`));
+  const ctx = d.ctx || {};
+  info.innerHTML = "";
+  const ssid = document.createElement("b");
+  ssid.textContent = ctx.ssid || "hotspot ?";
+  info.append(ssid, document.createTextNode(` · IP ${ctx.ip || "?"} · diperbarui ${ago(Date.now() - d.ts)}`));
+  info.title = info.textContent;
+}
+
+function mintaGantiWifi() {
+  const dlg = $("#ganti-wifi");
+  dlg.returnValue = "";
+  dlg.showModal();
+}
+
+function kirimGantiWifi() {
+  releaseAll();
+  send("ganti_wifi", 1);
+  state.wifiReq = Date.now();
+  vibrate(40);
+  toast("Perintah GANTI WIFI dikirim. Sambungkan HP ke PHANTOM-Setup.");
+  updateWifi();
+}
+
 function updateRobotStatus() {
   for (const name of ROBOT_VARS) {
     const d = state.values[name];
@@ -1212,6 +1280,7 @@ async function poll() {
     updateRobotStatus();
     updateTemp();
     updateWeb();
+    updateWifi();
     updateChart();
   } catch (e) {
     setBanner(errorText(e), e.kind);
@@ -1228,6 +1297,7 @@ function tick() {
   updateRobotStatus();
   updateTemp();
   updateWeb();
+  updateWifi();
 }
 
 /* ---------- Layar penuh & orientasi ---------- */
@@ -1366,6 +1436,7 @@ function openSettings() {
   $("#set-mqtt").checked = s.mqtt;
   isiFormServo(s);
   pesanServo("", false);
+  PhantomToken.isiPengaturan();
   form.elements.theme.value = s.theme;
   form.elements.mode.value = s.mode;
   $("#settings-error").hidden = true;
@@ -1460,6 +1531,10 @@ function bindEvents() {
     vibrate(40);
     toast("Permintaan kirim hotspot dikirim ke robot");
   });
+  $("#btn-ganti-wifi").addEventListener("click", mintaGantiWifi);
+  $("#ganti-wifi").addEventListener("close", () => {
+    if ($("#ganti-wifi").returnValue === "ok") kirimGantiWifi();
+  });
   $("#rotate-skip").addEventListener("click", () => {
     try { sessionStorage.setItem(KEY_PORTRAIT, "1"); } catch {}
     checkOrientation();
@@ -1537,7 +1612,18 @@ function init() {
   setInterval(tick, 1000);
   setInterval(gerakHeartbeat, 200);
   showNet();
-  PhantomToken.mount({ onReady: showApp, onLock: showLogin });
+  PhantomToken.mount({
+    onReady: showApp,
+    onLock: showLogin,
+    openSettings: () => {
+      if (!$("#settings").open) openSettings();
+    },
+    onTokenChanged: () => {
+      fast.fails = 0;
+      fastStart();
+      poll();
+    },
+  });
 }
 
 init();
