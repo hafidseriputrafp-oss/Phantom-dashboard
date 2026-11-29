@@ -695,3 +695,12 @@ body.drag-active, body.drag-active * { cursor: grabbing !important; user-select:
 
 .editing .sensor-head, .editing .ctl-head { padding-right: 78px; }
 .editing .group h3 { padding-right: 44px; }
+
+.token-box { display: grid; gap: 8px; }
+.token-msg { margin: 0; font-size: 0.85rem; font-weight: 600; }
+.token-msg.ok { color: var(--good-text); }
+.token-msg.warn { color: var(--warning-text); }
+.token-msg.bad { color: var(--critical-text); }
+.token-reminder { margin: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--warning); background: color-mix(in srgb, var(--warning) 12%, var(--surface)); font-size: 0.85rem; line-height: 1.4; }
+.install-btn { border-color: var(--accent); }
+.install-hint { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--accent); background: var(--surface); }

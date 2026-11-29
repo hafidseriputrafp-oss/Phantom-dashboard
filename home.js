@@ -217,6 +217,7 @@ function openSettings() {
   const look = loadLook();
   form.elements.theme.value = look.theme;
   form.elements.mode.value = look.mode;
+  PhantomToken.isiPengaturan();
   $("#settings").returnValue = "";
   $("#settings").showModal();
 }
@@ -280,7 +281,14 @@ function init() {
   bindCloudPill($("#cloud-pill"));
   bindEvents();
   startClock();
-  PhantomToken.mount({ onReady: start, onLock: showLogin });
+  PhantomToken.mount({
+    onReady: start,
+    onLock: showLogin,
+    openSettings: () => {
+      if (!$("#settings").open) openSettings();
+    },
+    onTokenChanged: start,
+  });
 }
 
 init();

@@ -24,7 +24,7 @@ Setelah GitHub Pages aktif:
 3. Setelah 1–2 menit situs bisa dibuka di `https://<username>.github.io/<nama-repo>/`.
 
 > **Setiap mengubah file CSS/JS**, naikkan angka `?v=` pada `<link>`/`<script>` di `index.html`,
-> `robot/index.html`, dan `dash/index.html`. GitHub Pages menyuruh browser menyimpan file sampai
+> `robot/index.html`, dan `dash/index.html`, juga nama `CACHE` di `sw.js`. GitHub Pages menyuruh browser menyimpan file sampai
 > 10 menit; tanpa angka versi baru, HP bisa memuat HTML baru dengan JavaScript lama sehingga
 > halaman tampil kosong.
 
@@ -39,10 +39,25 @@ Setelah GitHub Pages aktif:
      - 200 → token disimpan di `localStorage` key **`phantom_ubidots_token`**, lalu dashboard terbuka;
      - 401/403 → **"Token tidak valid"**;
      - gagal jaringan → **"Tidak ada koneksi"**.
-  3. Kunjungan berikutnya langsung masuk. Kalau di tengah pemakaian Ubidots menjawab 401/402/403
-     (token dicabut atau kuota habis), semua halaman kembali ke layar token dengan pesan
-     **"Token tidak berlaku, masukkan token baru"**.
+  3. Kunjungan berikutnya langsung masuk.
   4. Tombol kecil **🔑 Ganti token** di header setiap dashboard menghapus token lalu kembali ke layar token.
+- **Banner token ditolak/penuh (semua halaman, termasuk Data Logger):** setiap balasan Ubidots dipantau.
+  Kalau kodenya 401, 402, 403, atau 429, muncul banner merah di atas halaman:
+  **"Token Ubidots ditolak/penuh (kode XXX). Ganti token di Pengaturan."**
+  - 401 / 403 = token salah atau tidak punya izin;
+  - 402 = batas akun habis;
+  - 429 = terlalu banyak request, tunggu sebentar.
+
+  Tombol **Ganti token** di banner membuka ⚙ Pengaturan. Banner hilang sendiri setelah request
+  berikutnya berhasil; dashboard tetap terbuka.
+- **⚙ Pengaturan → Token Ubidots → Simpan & tes:** token baru dites dengan membaca satu variabel
+  (`GET /api/v1.6/devices/phantom/gerak/lv`):
+  - berhasil, atau 404 di akun baru → token disimpan di `localStorage`, lalu device/variabel dibuat otomatis;
+  - 401/402/403 atau tidak ada koneksi → muncul pesan gagal, token tidak disimpan.
+
+  Setelah token diganti muncul pengingat: *Robot juga harus diberi token yang sama. Kalau token lama
+  masih jalan: tekan GANTI WIFI / TOKEN. Kalau token lama sudah penuh: tunggu ±1 menit, robot otomatis
+  membuka PHANTOM-Setup; isi token baru di sana.*
   - Cukup input sekali untuk semua halaman. Token lama (key `phantom.token`) dipindah otomatis.
 - **Akun Ubidots baru (masih kosong):** setelah token diterima, dashboard menyiapkan akun sekali di
   latar belakang:
@@ -155,6 +170,8 @@ Kalau sudah diubah sendiri, dashboard itu tidak disentuh; pakai **Reset ke prese
 | `capit`         | dashboard → robot  | Sudut servo capit (derajat)                                      |
 | `batas_suhu`    | dashboard → robot  | Batas suhu hotspot (°C), diatur di ⚙ Pengaturan                  |
 | `kirim_hotspot` | dashboard → robot  | 1 = minta robot kirim hotspot sekarang (tombol cadangan)         |
+| `ganti_wifi`    | dashboard → robot  | 1 = robot berhenti dan membuka portal PHANTOM-Setup (tombol GANTI WIFI / TOKEN) |
+| `wifi_rssi`     | robot → dashboard  | Sinyal WiFi robot (dBm) tiap 30 detik; context `ssid` dan `ip`   |
 
 Di akun baru, semua variabel di atas disiapkan otomatis oleh dashboard setelah token diterima
 (lihat bagian 2), jadi subscribe MQTT robot langsung mendapat nilai.
@@ -165,7 +182,18 @@ Di akun baru, semua variabel di atas disiapkan otomatis oleh dashboard setelah t
    Kalau belum, isi token di layar **"Masukkan Token Ubidots"**, lalu **Masuk**. Device label (default
    `phantom`) diubah di ⚙ Pengaturan.
 2. Token dicek ke Ubidots (lihat bagian 2).
-3. Untuk pindah akun Ubidots, tekan **🔑** (Ganti token) di header, lalu masukkan token akun baru.
+3. Untuk pindah akun Ubidots, isi token baru di ⚙ **Pengaturan → Token Ubidots → Simpan & tes**, atau tekan
+   **🔑** (Ganti token) di header lalu masukkan token akun baru. Jangan lupa beri robot token yang sama
+   (bagian 12).
+
+**Kartu WiFi Robot** (kolom tengah):
+- Isinya nama hotspot, IP robot, sinyal (bar + teks: ≥ -60 dBm **Kuat**, -60 s.d. -75 **Sedang**,
+  < -75 **Lemah**), dan "diperbarui X dtk lalu". Datanya dari variabel `wifi_rssi` yang dikirim robot
+  tiap 30 detik.
+- Kalau data lebih lama dari 90 detik: **"Robot offline / belum mengirim status WiFi"**.
+- Tombol **GANTI WIFI / TOKEN** menampilkan konfirmasi, lalu mengirim `ganti_wifi = 1` lewat Ubidots
+  (tetap dashboard → server → ESP32, tanpa komunikasi langsung ke robot). Kartu menampilkan
+  **"Menunggu robot..."** sampai `wifi_rssi` baru masuk.
 
 ## 9. Robot: menggunakan dashboard
 
@@ -326,7 +354,7 @@ Keduanya sudah diuji kompilasi (`arduino-cli`, ESP32 Dev Module, core esp32 3.3.
 
 **Kredensial (`secrets.h`):** repo ini publik, jadi token Ubidots, WiFi, dan alamat web dosen **tidak**
 ditulis di sketch. Isi `secrets.h` hanya **nilai default**; WiFi dan token bisa diganti lewat portal
-**Phantom-Setup** tanpa upload ulang (lihat bagian 12). Di tiap folder sketch, salin `secrets.example.h`
+**PHANTOM-Setup** tanpa upload ulang (lihat bagian 12). Di tiap folder sketch, salin `secrets.example.h`
 menjadi `secrets.h`, lalu isi:
 
 ```cpp
@@ -339,7 +367,7 @@ menjadi `secrets.h`, lalu isi:
 `secrets.h` sudah masuk `.gitignore`, jadi tidak ikut ter-upload ke GitHub.
 
 **Pin (ESP32 30-pin)**. Pin strapping 2, 12, 15 tidak dipakai. GPIO0 hanya **dibaca** sebagai tombol BOOT
-(portal Phantom-Setup). GPIO5 hanya dipakai sebagai CS microSD (pin SS bawaan VSPI, aman karena CS dalam
+(portal PHANTOM-Setup). GPIO5 hanya dipakai sebagai CS microSD (pin SS bawaan VSPI, aman karena CS dalam
 keadaan HIGH saat boot).
 
 | Fungsi                   | GPIO |
@@ -349,7 +377,7 @@ keadaan HIGH saat boot).
 | L298N ENA (PWM kiri) / IN1 / IN2 | 25 / 26 / 27 |
 | L298N IN3 / IN4 / ENB (PWM kanan) | 32 / 33 / 4 |
 | Servo lengan / capit     | 16 / 17 |
-| Tombol BOOT (portal Phantom-Setup) | 0 |
+| Tombol BOOT (portal PHANTOM-Setup) | 0 |
 
 Catatan wiring:
 
@@ -424,7 +452,7 @@ seperti contoh kode dosen:
 - Pengiriman HTTPS berjalan di core ESP32 yang lain, jadi kontrol motor dan servo tidak tertahan saat
   menunggu jawaban server.
 
-## 12. WiFi & token Ubidots: hotspot HP + portal Phantom-Setup
+## 12. WiFi & token Ubidots: hotspot HP + portal PHANTOM-Setup
 
 Saat jalan normal, ESP32 hanya berjalan sebagai *station* (`WIFI_STA`) dan terhubung ke hotspot HP.
 Robot **tidak membuat WiFi sendiri**, kecuali saat portal setup sengaja dibuka.
@@ -436,27 +464,51 @@ Robot **tidak membuat WiFi sendiri**, kecuali saat portal setup sengaja dibuka.
 
 Selama WiFi atau MQTT putus, motor selalu berhenti.
 
-**Mengganti WiFi atau token Ubidots tanpa upload ulang (portal Phantom-Setup):**
+**Mengganti WiFi atau token Ubidots tanpa upload ulang (portal PHANTOM-Setup):**
 
-1. Robot menyala, lalu **tahan tombol BOOT di ESP32 selama 3 detik**. Motor berhenti, lalu robot restart ke
-   mode setup. Jangan menahan BOOT *sebelum* atau *saat* robot dinyalakan, karena ESP32 malah masuk mode
-   upload.
-2. Di HP, sambungkan ke WiFi **`Phantom-Setup`** (password `phantom123`). Halaman setup biasanya terbuka
+1. Buka portal dengan salah satu cara:
+   - dari dashboard robot: kartu **WiFi Robot → GANTI WIFI / TOKEN** → konfirmasi. Ini hanya bisa selama robot
+     masih online dengan token lama;
+   - **tahan tombol BOOT di ESP32 selama 3 detik** saat robot menyala. Jangan menahan BOOT *sebelum* atau
+     *saat* robot dinyalakan, karena ESP32 malah masuk mode upload;
+   - **otomatis**: kalau Ubidots menolak robot lebih dari 1 menit, portal terbuka sendiri. Ini terjadi kalau
+     MQTT gagal tersambung padahal WiFi tersambung, atau (program lomba) kiriman logger dijawab 401/402/403.
+
+   Motor berhenti dan robot restart ke mode setup.
+2. Di HP, sambungkan ke WiFi **`PHANTOM-Setup`** (password `phantom13`). Halaman setup biasanya terbuka
    sendiri; kalau tidak, buka `http://192.168.4.1`.
-3. Isi **Nama WiFi**, **Password WiFi**, dan **Token Ubidots** (tombol *Tampilkan / sembunyikan token*
-   tersedia), lalu **Simpan & restart**. Kolom yang dikosongkan tidak diubah.
+3. Di **Configure WiFi**, pilih hotspot dari daftar (ketuk kolom nama WiFi; daftar berisi hasil scan beserta
+   sinyalnya), isi password, isi **Token Ubidots** kalau ganti, lalu **Save**. Kolom yang dikosongkan
+   tidak diubah.
 4. Robot restart dan memakai isian baru. Semua isian disimpan di NVS (Preferences, namespace `phantom`,
    key `ssid`, `pass`, `token`).
 5. Tombol **Pakai default program** menghapus isian tersimpan, sehingga robot kembali memakai `secrets.h`.
 
 Hal lain yang perlu diketahui:
 - Portal menutup sendiri setelah 5 menit, lalu robot kembali ke mode normal.
+- Sebelum restart ke portal, robot mengirim `ganti_wifi = 0`. Saat tersambung, robot juga mengirim
+  `ganti_wifi = 0` sebelum subscribe. Dengan begitu perintah lama tidak membuka portal berulang-ulang.
+- Portal otomatis juga terbuka kalau internet hotspot mati lebih dari 1 menit (MQTT gagal), dan robot
+  kembali normal setelah 5 menit.
 - Saat boot, token dibaca dari NVS. Kalau kosong, robot memakai `SECRET_UBIDOTS_TOKEN` dari `secrets.h`.
 - Token disalin ke buffer global `ubidotsToken`, karena library UbidotsESPMQTT hanya menyimpan
   *pointer* token. Objek `Ubidots` baru dibuat di `setup()` setelah token dibaca.
 - Logger (program lomba) memakai token yang sama untuk POST ke device `logger`.
 
-> Selama lomba, jangan buka portal. Robot hanya menjadi WiFi `Phantom-Setup` selama portal terbuka.
+> Selama lomba, jangan buka portal. Robot hanya menjadi WiFi `PHANTOM-Setup` selama portal terbuka.
+
+## 13. Pasang dashboard sebagai aplikasi (PWA)
+
+- **Android (Chrome):** buka Beranda, lalu tekan **📲 Pasang aplikasi**. Bisa juga lewat menu ⋮ → *Install app*.
+  Ikon **PHANTOM** muncul di layar utama dan terbuka tanpa bilah alamat. Dashboard robot
+  (`/robot/`, punya manifest sendiri) terbuka dalam orientasi landscape.
+- **iPhone/iPad (Safari):** tombol **📲 Pasang aplikasi** menampilkan petunjuk: **Share → Add to Home Screen**.
+- `sw.js` (service worker) hanya menyimpan file statis situs ini (HTML/CSS/JS/ikon/manifest):
+  - file dengan `?v=` diambil dari cache, file lain (termasuk halaman) dari jaringan dulu;
+  - request ke Ubidots, CDN, dan stream kamera **tidak pernah di-cache**;
+  - setiap rilis menaikkan `?v=` dan nama cache di `sw.js`, jadi cache lama otomatis terhapus.
+- File: [`manifest.json`](manifest.json), [`robot/manifest.json`](robot/manifest.json), [`sw.js`](sw.js),
+  [`shared/pwa.js`](shared/pwa.js), dan ikon di [`icons/`](icons/).
 
 Serial Monitor juga menampilkan heap bebas tiap 10 detik (`DEBUG_HEAP = true`), untuk memastikan memori
 cukup saat koneksi HTTPS ke web dosen dan data logger berjalan. Ubah ke `false` kalau log tidak diperlukan.
