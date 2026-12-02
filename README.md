@@ -420,6 +420,12 @@ Catatan wiring:
   `ack_capit` ke Ubidots dalam satu publish dari `loop()` (`kirimAck()`), tidak dari callback MQTT.
   `ack_gerak` hanya dikirim saat gerak berubah (heartbeat dengan nilai sama tidak dibalas), saat
   failsafe menghentikan motor (0), dan saat (re)connect (0).
+- **Subscribe ulang otomatis (akun baru):** saat (re)connect, robot subscribe semua variabel kontrol
+  (`gerak`, `speed`, `lengan`, `capit`, `ganti_wifi`; program lomba juga `batas_suhu` dan `kirim_hotspot`).
+  Variabel yang belum pernah mengirim pesan di-subscribe ulang tiap 10 detik (`SUB_ULANG_MS`), sampai pesan
+  pertama diterima. Dengan begitu robot tetap menerima perintah walaupun variabelnya baru dibuat setelah
+  robot menyala, tanpa perlu restart. Serial Monitor menampilkan `Subscribe ulang <variabel> (belum ada pesan)`.
+  Dashboard melakukan hal yang sama untuk `ack_gerak`/`ack_lengan`/`ack_capit`.
 
 **Fitur keamanan:**
 
