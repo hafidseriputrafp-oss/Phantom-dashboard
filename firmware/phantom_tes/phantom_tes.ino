@@ -5,7 +5,7 @@
  *          ESP32Servo, Adafruit MLX90614, RTClib (Adafruit), SD/SPI/Wire (bawaan core ESP32)
  * Kredensial default ada di secrets.h (salin dari secrets.example.h, jangan di-commit).
  * WiFi & token Ubidots bisa diganti tanpa upload ulang: tahan tombol BOOT 3 detik saat robot
- * menyala -> robot restart sebagai WiFi "PHANTOM-Setup" (hanya untuk setup, tutup sendiri 5 menit).
+ * menyala -> robot restart sebagai WiFi "PHANTOM-Setup" (hanya untuk setup, tutup sendiri 3 menit).
  * Bisa juga dari tombol GANTI WIFI / TOKEN di dashboard (ganti_wifi = 1), atau otomatis kalau
  * Ubidots menolak token lebih dari 1 menit.
  * Saat jalan normal robot hanya mode STA ke hotspot HP.
@@ -74,7 +74,7 @@ const unsigned long FAILSAFE_TIMEOUT_MS = HEARTBEAT_MS + 1500;   // toleransi an
 const unsigned long MQTT_RETRY_MS       = 3000;
 const unsigned long WIFI_RETRY_MS       = 30000;
 const unsigned long SETUP_TAHAN_MS      = 3000;     // lama tahan tombol BOOT
-const unsigned long SETUP_TIMEOUT_MS    = 300000;   // portal tutup sendiri setelah 5 menit
+const unsigned long SETUP_TIMEOUT_MS    = 180000;   // portal tutup sendiri setelah 3 menit
 const unsigned long SETUP_RESTART_MS    = 1500;
 const unsigned long WIFI_STATUS_MS      = 30000;    // kirim wifi_rssi + ssid/ip ke dashboard
 const unsigned long TOKEN_GAGAL_MS      = 60000;    // token ditolak selama ini -> buka portal otomatis
@@ -93,9 +93,9 @@ const uint8_t  SPEED_DEFAULT     = 150;
 const float    CURVE_RATIO       = 0.4;     // kecepatan roda sisi dalam saat belok melengkung
 const uint8_t  TURN_SPEED        = 255;     // putar di tempat: roda saling menahan, perlu PWM penuh
 
-const int LENGAN_MIN = 0, LENGAN_MAX = 180;    // MG996R terbalik: 0 = naik mentok, 180 = turun maksimal
-const int CAPIT_MIN = 25, CAPIT_MAX = 140;     // 25 = buka, makin besar makin menutup
-const int LENGAN_AWAL = 0, CAPIT_AWAL = 110;
+const int LENGAN_MIN = 0, LENGAN_MAX = 110;    // MG996R terbalik: 0 = naik mentok, 110 = turun maksimal
+const int CAPIT_MIN = 25, CAPIT_MAX = 120;     // 25 = buka, 120 = tutup
+const int LENGAN_AWAL = 0, CAPIT_AWAL = 120;
 const int SERVO_MIN_US = 500, SERVO_MAX_US = 2400;
 
 // ---------- OBJEK ----------

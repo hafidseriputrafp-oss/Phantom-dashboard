@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="id" data-theme="garuda" data-mode="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#070b12">
+  <title>Pengaturan · PHANTOM</title>
+  <link rel="manifest" href="../manifest.json">
+  <link rel="icon" href="../icons/icon-192.png">
+  <link rel="apple-touch-icon" href="../icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="PHANTOM">
+  <link rel="preconnect" href="https://industrial.api.ubidots.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Rajdhani:wght@500;600;700&display=swap">
+  <link rel="stylesheet" href="../shared/base.css?v=20261137">
+  <link rel="stylesheet" href="../shared/hub.css?v=20261121">
+  <link rel="stylesheet" href="pengaturan.css?v=20261137">
+  <script src="../shared/pwa.js?v=20261137" defer></script>
+  <script src="../shared/token.js?v=20261137" defer></script>
+  <script src="../shared/core.js?v=20261137" defer></script>
+  <script src="pengaturan.js?v=20261137" defer></script>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="logo dash-head">
+        <a class="back-link" href="../" aria-label="Kembali ke Beranda">←</a>
+        <span class="dash-icon" aria-hidden="true">🛠</span>
+        <div><strong>Pengaturan</strong><span>PHANTOM</span></div>
+      </div>
+      <div class="clock" aria-label="Jam WIB"><span id="clock-time">--:--:--</span><small id="clock-date"></small></div>
+      <div class="top-actions">
+        <a class="btn top-btn" href="../robot/"><span aria-hidden="true">🤖</span><span class="lbl">Robot</span></a>
+      </div>
+    </header>
+
+    <nav class="pg-tabs" aria-label="Bagian pengaturan">
+      <a href="#token">🔑 Token dashboard</a>
+      <a href="#wifi">📶 WiFi &amp; token robot</a>
+      <a href="#kamera">◉ Kamera</a>
+    </nav>
+
+    <main class="pg-main">
+      <section class="card pg-card" id="token" aria-labelledby="token-title">
+        <h2 id="token-title">1. Token Ubidots dashboard</h2>
+        <p class="muted">Token hanya disimpan di browser ini (localStorage), tidak pernah ditulis ke kode atau repo.
+          Dipakai bersama Beranda, Robot, dan Data Logger.</p>
+        <label class="field">
+          <span>Token Ubidots</span>
+          <div class="with-btn">
+            <input id="pg-token" type="password" placeholder="BBUS-xxxxxxxx" spellcheck="false" autocapitalize="off" autocomplete="off">
+            <button type="button" class="btn ghost" id="pg-token-lihat">Lihat</button>
+          </div>
+        </label>
+        <div class="pg-actions">
+          <button type="button" class="btn primary" id="pg-token-simpan">Simpan</button>
+          <button type="button" class="btn" id="pg-token-tes">Tes Token</button>
+          <button type="button" class="btn ghost danger-text" id="pg-token-hapus">Hapus</button>
+        </div>
+        <p class="pg-msg" id="pg-token-msg" role="status" hidden></p>
+        <p class="muted tiny">Tes Token: <code>GET /api/v1.6/devices/phantom/</code> dengan header <code>X-Auth-Token</code>.
+          200 = OK · 401/403 = token salah/ditolak · 402 = batas akun/token penuh · 429 = terlalu banyak request.</p>
+      </section>
+
+      <section class="card pg-card" id="wifi" aria-labelledby="wifi-title">
+        <h2 id="wifi-title">2. WiFi &amp; token robot</h2>
+        <div class="pg-wifi" id="pg-wifi">
+          <div><span class="muted">Status</span><b id="pg-wifi-status">—</b></div>
+          <div><span class="muted">Hotspot</span><b id="pg-wifi-ssid">—</b></div>
+          <div><span class="muted">IP robot</span><b id="pg-wifi-ip">—</b></div>
+          <div><span class="muted">Sinyal</span><b id="pg-wifi-rssi">—</b></div>
+          <div><span class="muted">Update terakhir</span><b id="pg-wifi-waktu">—</b></div>
+        </div>
+        <button type="button" class="btn primary" id="pg-ganti-wifi">Ganti WiFi / Token Robot</button>
+        <p class="pg-msg" id="pg-wifi-msg" role="status" hidden></p>
+        <ol class="pg-steps" id="pg-steps" hidden>
+          <li>Sambungkan HP ke WiFi <b>"PHANTOM-Setup"</b> (password <b>phantom13</b>).</li>
+          <li>Buka <b>192.168.4.1</b> → pilih hotspot baru, isi password, isi Token Ubidots baru → <b>Save</b>.</li>
+          <li>Robot restart sendiri dan tersambung ke hotspot baru.</li>
+          <li>Jika token robot diganti, ganti juga token dashboard di bagian 1 dengan token yang <b>SAMA</b>.</li>
+        </ol>
+        <p class="muted tiny">Catatan: mode ganti WiFi otomatis tertutup setelah 3 menit jika tidak diisi.</p>
+      </section>
+
+      <section class="card pg-card" id="kamera" aria-labelledby="kamera-title">
+        <h2 id="kamera-title">3. Kamera ESP32-CAM</h2>
+        <label class="field">
+          <span>Alamat stream (IP atau URL)</span>
+          <input id="pg-kamera" type="text" inputmode="url" placeholder="192.168.43.50 atau http://192.168.43.50:81/stream" spellcheck="false" autocapitalize="off" autocomplete="off">
+        </label>
+        <div class="pg-actions">
+          <button type="button" class="btn primary" id="pg-kamera-simpan">Simpan</button>
+          <button type="button" class="btn" id="pg-kamera-buka">Buka kamera ↗</button>
+        </div>
+        <p class="pg-msg" id="pg-kamera-msg" role="status" hidden></p>
+        <p class="muted tiny">Disimpan di browser ini. Widget kamera di dashboard yang URL-nya dikosongkan memakai alamat ini.</p>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

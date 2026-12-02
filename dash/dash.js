@@ -289,7 +289,7 @@ const builders = {
   },
   link(w) {
     const card = baseCard(w);
-    const url = w.linkKind === "camera" ? cameraUrl(w.url) : safeUrl(w.url);
+    const url = w.linkKind === "camera" ? cameraUrl(w.url || kameraTersimpan()) : safeUrl(w.url);
     const info = el("p", "muted", url || "URL belum diisi. Klik Edit untuk mengatur.");
     info.style.margin = "0";
     info.style.overflowWrap = "anywhere";

@@ -437,7 +437,18 @@
     }
     pasangBanner();
     window.addEventListener("storage", (e) => {
-      if (e.key === KEY && !e.newValue && !terkunci) lock("");
+      if (e.key !== KEY) return;
+      if (!e.newValue) {
+        if (!terkunci) lock("");
+        return;
+      }
+      if (e.newValue === e.oldValue) return;
+      if (banner) banner.hidden = true;
+      if (terkunci) {
+        buka(false);
+        return;
+      }
+      if (opts && opts.onTokenChanged) opts.onTokenChanged();
     });
     if (get()) buka(false);
     else lock("");
