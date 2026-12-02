@@ -225,10 +225,31 @@ Dibuat untuk **dua ibu jari**:
 
   Di laptop bisa pakai panah/WASD (W+D = maju-kanan, dst.), **Spasi** = STOP darurat.
 - **Tengah:** **SUHU OBJEK** besar (hijau NORMAL, kuning MENDEKATI, merah 🔥 HOTSPOT saat ≥ batas),
-  grafik suhu dengan garis batas, kartu **WEB DOSEN** (status hotspot, isi kiriman terakhir seperti
-  `{"suhu":51.2,"wifi":true}` atau `{"hotspot":true}` beserta hasilnya: 200 = berhasil, 401 = database
-  dosen masih dikunci), dan **STOP DARURAT**. Tombol **KIRIM HOTSPOT (cadangan)** hanya aktif saat robot
-  online dan suhu ≥ batas; pengiriman utama tetap otomatis dari robot (program lomba).
+  grafik suhu dengan garis batas, kartu **WEB DOSEN** (lihat di bawah), dan **STOP DARURAT**. Tombol
+  **KIRIM HOTSPOT (cadangan)** hanya aktif saat robot online dan suhu ≥ batas; pengiriman utama tetap
+  otomatis dari robot (program lomba).
+
+**Kartu WEB DOSEN.** Datanya dari device `phantom`: `fb_code`, `fb_jenis` (1 = data, 2 = hotspot),
+`fb_suhu`, dan `hotspot`, beserta timestamp dot terakhir. Dashboard hanya **membaca** variabel itu dari
+Ubidots; Firebase dosen tidak pernah dihubungi dari dashboard.
+
+- Ada dua baris status terpisah: **DATA SUHU** (kiriman terakhir dengan `fb_jenis = 1`) dan **HOTSPOT**
+  (`fb_jenis = 2`). Tiap baris berisi ikon, kode, suhu, jam kirim (WIB), dan teks:
+
+  | Kode | Tampilan |
+  |------|----------|
+  | 200–299 | ✅ Terkirim ke web dosen (hijau) |
+  | 401 / 403 | ❌ Ditolak web dosen (database dikunci) (merah) |
+  | -3 | ⚠️ Ditolak robot: suhu di bawah batas (kuning) |
+  | -1 / kode lain | ❌ Gagal tersambung ke server (merah) |
+
+- Badge kanan atas menampilkan **HOTSPOT TERKIRIM ✅** kalau `hotspot = 1` atau ada kiriman hotspot dengan
+  kode 2xx. Selain itu tampil **HOTSPOT BELUM**.
+- **Riwayat**: 5 kiriman terakhir (jam, jenis, suhu, kode, status), disusun dari nilai terakhir
+  `fb_code`/`fb_jenis`/`fb_suhu` di Ubidots (dicocokkan lewat timestamp).
+  - Di HP, riwayat dibuka dengan tombol **Riwayat**. Di layar besar, tabelnya langsung tampil di kartu.
+  - Riwayat dibaca ulang paling cepat tiap 15 detik saat ada kiriman baru, dan paling lambat tiap 60 detik.
+- Kalau kiriman terakhir lebih dari 30 detik lalu, tampil **"⚠️ Robot belum mengirim (offline?)"**.
 
 Tombol STOP dan preset servo langsung bereaksi saat disentuh, jadi tetap jalan walaupun ibu jari
 lain sedang menahan tombol gerak.
@@ -465,7 +486,7 @@ seperti contoh kode dosen:
 
 - tiap 5 detik: `{"suhu":xx.x,"wifi":true}`;
 - saat `suhu_objek` ≥ `batas_suhu` (default 50 °C, diatur dari ⚙ dashboard): `{"hotspot":true}`,
-  diulang tiap 5 detik sampai berhasil. Tombol **KIRIM HOTSPOT (cadangan)** di dashboard mengirim
+  diulang tiap 3 detik (`HOTSPOT_RETRY_MS = 3000`) sampai berhasil. Tombol **KIRIM HOTSPOT (cadangan)** di dashboard mengirim
   `kirim_hotspot=1`; robot menolaknya (`fb_code=-3`) kalau suhu masih di bawah batas.
 - Hasil tiap kiriman dilaporkan ke Ubidots (`fb_code`, `fb_jenis`, `fb_suhu`, dan `hotspot=1`
   setelah hotspot berhasil) dan tampil di kartu **WEB DOSEN**.

@@ -135,6 +135,7 @@ const state = {
   settings: loadSettings(),
   values: {},
   wifiReq: 0,
+  fb: { hist: [], at: 0, lastCodeTs: 0, loading: false },
   lastSeen: 0,
   firstSync: true,
   pollTimer: null,
@@ -1128,47 +1129,181 @@ function updateTemp() {
   $("#temp-sub").textContent = `batas hotspot ${batas} °C · ${ago(age)}`;
 }
 
-function codeText(code) {
-  if (code === 200) return ["BERHASIL (200)", "ok"];
-  if (code === 401 || code === 403) return [`DIKUNCI (${code}) — normal sebelum lomba`, "warn"];
-  if (code === 0) return ["belum pernah kirim", "warn"];
-  if (code === -3) return ["DITOLAK robot: suhu di bawah batas", "warn"];
-  if (code < 0) return [`TIDAK SAMPAI (${code}) — cek WiFi robot`, "bad"];
-  return [`HTTP ${code}`, "bad"];
+const FB_VARS = ["fb_code", "fb_jenis", "fb_suhu"];
+const FB_JENIS = { 1: "DATA SUHU", 2: "HOTSPOT" };
+const FB_STALE_MS = 30000;
+const FB_JOIN_MS = 2000;
+const FB_RIWAYAT = 5;
+const WIB = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const LAYAR_PENDEK = window.matchMedia("(max-height: 420px)");
+
+function jamWib(ts) {
+  return WIB.format(new Date(ts)).replace(/\./g, ":");
+}
+
+function statusKode(code) {
+  if (code >= 200 && code < 300) return { icon: "✅", text: "Terkirim ke web dosen", cls: "ok" };
+  if (code === 401 || code === 403) return { icon: "❌", text: "Ditolak web dosen (database dikunci)", cls: "bad" };
+  if (code === -3) return { icon: "⚠️", text: "Ditolak robot: suhu di bawah batas", cls: "warn" };
+  return { icon: "❌", text: "Gagal tersambung ke server", cls: "bad" };
+}
+
+function dotTerdekat(list, ts) {
+  let best = null;
+  for (const d of list) {
+    const jarak = Math.abs(d.ts - ts);
+    if (jarak <= FB_JOIN_MS && (!best || jarak < Math.abs(best.ts - ts))) best = d;
+  }
+  return best;
+}
+
+function susunKiriman(codes, jenis, suhu) {
+  return codes.map((c) => {
+    const j = dotTerdekat(jenis, c.ts);
+    const t = dotTerdekat(suhu, c.ts);
+    let nilaiJenis = null;
+    if (j) nilaiJenis = Math.round(j.value);
+    let nilaiSuhu = null;
+    if (t && Number.isFinite(t.value)) nilaiSuhu = t.value;
+    return { ts: c.ts, code: Math.round(c.value), jenis: nilaiJenis, suhu: nilaiSuhu };
+  });
+}
+
+async function loadFbHistory() {
+  if (state.fb.loading) return;
+  state.fb.loading = true;
+  try {
+    const hasil = {};
+    for (const v of FB_VARS) {
+      const path = `/v1.6/devices/${deviceLabel()}/${v}/values/?page_size=20`;
+      const data = await limiter.run(() => api("GET", path), PRIORITY.poll)
+        .catch((e) => (e.kind === "notfound" ? { results: [] } : Promise.reject(e)));
+      hasil[v] = ((data && data.results) || []).map((d) => ({ ts: Number(d.timestamp) || 0, value: Number(d.value) }));
+    }
+    state.fb.hist = susunKiriman(hasil.fb_code, hasil.fb_jenis, hasil.fb_suhu);
+    state.fb.lastCodeTs = state.fb.hist.reduce((m, k) => Math.max(m, k.ts), 0);
+    state.fb.at = Date.now();
+    updateWeb();
+  } catch {
+    state.fb.at = Date.now();
+  } finally {
+    state.fb.loading = false;
+  }
+}
+
+function cekRiwayatFb() {
+  const fc = state.values.fb_code;
+  const umur = Date.now() - state.fb.at;
+  if (umur > 60000 || (fc && fc.ts > state.fb.lastCodeTs && umur > 15000)) loadFbHistory();
+}
+
+function kirimanWeb() {
+  const list = state.fb.hist.slice();
+  const fc = state.values.fb_code;
+  if (fc && !list.some((k) => Math.abs(k.ts - fc.ts) <= 1000)) {
+    const j = state.values.fb_jenis;
+    const t = state.values.fb_suhu;
+    let jenis = null;
+    if (j && Math.abs(j.ts - fc.ts) <= FB_JOIN_MS) jenis = Math.round(j.value);
+    let suhu = null;
+    if (t && Math.abs(t.ts - fc.ts) <= FB_JOIN_MS && Number.isFinite(t.value)) suhu = t.value;
+    list.push({ ts: fc.ts, code: Math.round(fc.value), jenis, suhu });
+  }
+  return list.sort((a, b) => b.ts - a.ts);
+}
+
+function teksSuhu(suhu) {
+  if (suhu === null) return "—";
+  return `${suhu.toFixed(1)} °C`;
+}
+
+function barisWeb(el, label, k, kosong) {
+  el.innerHTML = "";
+  el.className = "web-row tiny";
+  const b = document.createElement("b");
+  b.textContent = label;
+  if (!k) {
+    el.append(b, document.createTextNode(` · ${kosong}`));
+    el.title = `${label}: ${kosong}`;
+    return;
+  }
+  const st = statusKode(k.code);
+  el.classList.add(st.cls);
+  const isi = document.createElement("span");
+  isi.textContent = ` ${st.icon} ${k.code} · ${teksSuhu(k.suhu)} · ${jamWib(k.ts)} · ${st.text}`;
+  el.append(b, isi);
+  el.title = `${label}: ${st.icon} ${st.text} — kode ${k.code}, suhu ${teksSuhu(k.suhu)}, jam ${jamWib(k.ts)} WIB`;
+}
+
+function isiRiwayat(tbody, list) {
+  tbody.innerHTML = "";
+  if (!list.length) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 5;
+    td.textContent = "Belum ada kiriman dari robot.";
+    tr.append(td);
+    tbody.append(tr);
+    return;
+  }
+  for (const k of list.slice(0, FB_RIWAYAT)) {
+    const st = statusKode(k.code);
+    const tr = document.createElement("tr");
+    tr.className = st.cls;
+    let jenis = "?";
+    if (FB_JENIS[k.jenis]) jenis = FB_JENIS[k.jenis];
+    for (const teks of [jamWib(k.ts), jenis, teksSuhu(k.suhu), String(k.code), `${st.icon} ${st.text}`]) {
+      const td = document.createElement("td");
+      td.textContent = teks;
+      tr.append(td);
+    }
+    tbody.append(tr);
+  }
+}
+
+function bukaRiwayatWeb() {
+  isiRiwayat($("#web-riwayat-body"), kirimanWeb());
+  $("#web-riwayat").showModal();
+  loadFbHistory().then(() => isiRiwayat($("#web-riwayat-body"), kirimanWeb()));
 }
 
 function updateWeb() {
+  const list = kirimanWeb();
+  const terakhirData = list.find((k) => k.jenis === 1);
+  const terakhirHs = list.find((k) => k.jenis === 2);
+  barisWeb($("#web-data"), "DATA SUHU", terakhirData, "belum ada kiriman");
+  barisWeb($("#web-hs"), "HOTSPOT", terakhirHs, "belum ada kiriman");
+
   const hs = state.values.hotspot;
+  const hsOk = (hs && hs.value >= 1) || list.some((k) => k.jenis === 2 && k.code >= 200 && k.code < 300);
   const pill = $("#web-hotspot");
   pill.className = "pill";
-  if (hs && hs.value >= 1) {
+  if (hsOk) {
     pill.classList.add("good");
-    pill.textContent = `HOTSPOT ✓ ${clock(hs.ts)}`;
-    pill.title = `Hotspot diterima web dosen ${ago(Date.now() - hs.ts)}`;
+    pill.textContent = "HOTSPOT TERKIRIM ✅";
+    pill.title = "Hotspot sudah diterima web dosen";
   } else {
     pill.textContent = "HOTSPOT BELUM";
     pill.title = `Robot mengirim otomatis saat suhu ≥ ${state.settings.batas} °C`;
   }
 
   const box = $("#web-last");
-  const fc = state.values.fb_code;
-  if (!fc) {
-    box.textContent = `Belum ada kiriman. Hotspot dikirim otomatis saat suhu ≥ ${state.settings.batas} °C.`;
-  } else {
-    const jenis = state.values.fb_jenis;
-    const suhu = state.values.fb_suhu;
-    let data = "";
-    if (jenis && jenis.value === 2) data = '{"hotspot":true}';
-    else if (suhu) data = `{"suhu":${suhu.value.toFixed(1)},"wifi":true}`;
-    const [txt, cls] = codeText(Math.round(fc.value));
-    box.innerHTML = "";
-    const time = document.createElement("b");
-    time.textContent = clock(fc.ts);
-    const res = document.createElement("span");
-    res.className = cls;
-    res.textContent = txt;
-    box.append(time, document.createTextNode(` ${data} → `), res);
+  box.className = "web-last tiny warn";
+  box.hidden = true;
+  if (list.length && Date.now() - list[0].ts > FB_STALE_MS) {
+    const teks = `⚠️ Robot belum mengirim (offline?) · terakhir ${jamWib(list[0].ts)} WIB`;
+    if (LAYAR_PENDEK.matches) {
+      const row = $("#web-data");
+      row.className = "web-row tiny warn";
+      row.textContent = teks;
+      row.title = teks;
+    } else {
+      box.textContent = teks;
+      box.hidden = false;
+    }
   }
+  const inline = $("#web-riwayat-inline");
+  if (inline && getComputedStyle(inline).display !== "none") isiRiwayat($("#web-riwayat-inline-body"), list);
 
   const suhu = freshValue("suhu_objek");
   const online = Date.now() - state.lastSeen < ROBOT_ONLINE_MS;
@@ -1388,6 +1523,7 @@ async function poll() {
     updateWeb();
     updateWifi();
     updateChart();
+    cekRiwayatFb();
   } catch (e) {
     setBanner(errorText(e), e.kind);
     updateRobotStatus();
@@ -1585,6 +1721,7 @@ function applySettings() {
     state.firstSync = true;
     state.lastSeen = 0;
     state.values = {};
+    state.fb = { hist: [], at: 0, lastCodeTs: 0, loading: false };
     initChart();
     loadHistory();
   } else {
@@ -1619,7 +1756,7 @@ function showApp() {
   checkOrientation();
   fast.fails = 0;
   fastStart();
-  poll().then(loadHistory);
+  poll().then(loadHistory).then(loadFbHistory);
 }
 
 /* ---------- Event ---------- */
@@ -1638,6 +1775,7 @@ function bindEvents() {
     toast("Permintaan kirim hotspot dikirim ke robot");
   });
   $("#btn-ganti-wifi").addEventListener("click", mintaGantiWifi);
+  $("#btn-web-riwayat").addEventListener("click", bukaRiwayatWeb);
   $("#ganti-wifi").addEventListener("close", () => {
     if ($("#ganti-wifi").returnValue === "ok") kirimGantiWifi();
   });

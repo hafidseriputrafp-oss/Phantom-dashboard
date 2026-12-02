@@ -15,11 +15,11 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Rajdhani:wght@500;600;700&display=swap">
-  <link rel="stylesheet" href="style.css?v=20261138">
+  <link rel="stylesheet" href="style.css?v=20261139">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js" defer></script>
-  <script src="../shared/pwa.js?v=20261138" defer></script>
-  <script src="../shared/token.js?v=20261138" defer></script>
-  <script src="app.js?v=20261138" defer></script>
+  <script src="../shared/pwa.js?v=20261139" defer></script>
+  <script src="../shared/token.js?v=20261139" defer></script>
+  <script src="app.js?v=20261139" defer></script>
 </head>
 <body>
 
@@ -92,8 +92,16 @@
             <span>WEB DOSEN</span>
             <span id="web-hotspot" class="pill">HOTSPOT BELUM</span>
           </div>
-          <div class="web-last tiny" id="web-last">Belum ada kiriman dari robot.</div>
-          <button type="button" class="btn mini" id="btn-hotspot" disabled>KIRIM HOTSPOT (cadangan)</button>
+          <div class="web-row tiny" id="web-data"><b>DATA SUHU</b> · belum ada kiriman</div>
+          <div class="web-row tiny" id="web-hs"><b>HOTSPOT</b> · belum ada kiriman</div>
+          <div class="web-last tiny warn" id="web-last" hidden></div>
+          <div class="web-riwayat-inline" id="web-riwayat-inline">
+            <table class="riwayat"><caption>Riwayat kiriman (5 terakhir)</caption><thead><tr><th>Jam</th><th>Jenis</th><th>Suhu</th><th>Kode</th><th>Status</th></tr></thead><tbody id="web-riwayat-inline-body"></tbody></table>
+          </div>
+          <div class="web-actions">
+            <button type="button" class="btn web-hist" id="btn-web-riwayat" aria-haspopup="dialog">Riwayat</button>
+            <button type="button" class="btn mini" id="btn-hotspot" disabled>KIRIM HOTSPOT (cadangan)</button>
+          </div>
         </div>
         <div class="wifi card" id="wifi-card" role="group" aria-label="WiFi Robot">
           <span id="wifi-sig" class="pill">WIFI ROBOT</span>
@@ -196,6 +204,17 @@
         <button type="submit" value="save" class="btn primary">Simpan</button>
         <button type="submit" value="cancel" class="btn ghost" formnovalidate>Batal</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="web-riwayat" class="sheet">
+    <form method="dialog">
+      <h2>Riwayat kiriman ke web dosen</h2>
+      <div class="riwayat-wrap">
+        <table class="riwayat"><thead><tr><th>Jam</th><th>Jenis</th><th>Suhu</th><th>Kode</th><th>Status</th></tr></thead><tbody id="web-riwayat-body"></tbody></table>
+      </div>
+      <p class="muted tiny">5 kiriman terakhir, dari nilai <code>fb_code</code>, <code>fb_jenis</code>, dan <code>fb_suhu</code> di Ubidots (jam WIB).</p>
+      <div class="dialog-actions"><button type="submit" value="close" class="btn primary">Tutup</button></div>
     </form>
   </dialog>
 
