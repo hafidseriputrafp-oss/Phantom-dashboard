@@ -72,6 +72,7 @@ const unsigned long SENSOR_INTERVAL_MS  = 1000;   // baca sensor & log microSD
 const unsigned long HEARTBEAT_MS        = 1500;   // dashboard kirim ulang "gerak" tiap 1,5 dtk saat ditahan
 const unsigned long FAILSAFE_TIMEOUT_MS = HEARTBEAT_MS + 1500;   // toleransi antrean request + jaringan
 const unsigned long MQTT_RETRY_MS       = 3000;
+const unsigned long SUB_ULANG_MS        = 10000;  // subscribe ulang sampai pesan pertama diterima
 const unsigned long WIFI_RETRY_MS       = 30000;
 const unsigned long SETUP_TAHAN_MS      = 3000;     // lama tahan tombol BOOT
 const unsigned long SETUP_TIMEOUT_MS    = 180000;   // portal tutup sendiri setelah 3 menit
@@ -132,6 +133,10 @@ Ack acks[ACK_JUMLAH] = {
   { false, 0, VAR_ACK_LENGAN },
   { false, 0, VAR_ACK_CAPIT },
 };
+char* SUB_VARS[] = { VAR_GERAK, VAR_SPEED, VAR_LENGAN, VAR_CAPIT, VAR_GANTI_WIFI };
+const int SUB_JUMLAH = sizeof(SUB_VARS) / sizeof(SUB_VARS[0]);
+bool subDapat[SUB_JUMLAH];
+unsigned long lastSubMs = 0;
 unsigned long lastHeapLogMs = 0;
 unsigned long lastWifiStatusMs = 0, mqttGagalSejakMs = 0, tokenTolakSejakMs = 0, portalPadaMs = 0;
 bool gantiWifiDiminta = false;
@@ -176,6 +181,9 @@ void onMqttConnected();
 void handleMqtt();
 void publishSensors();
 void handleFailsafe();
+void langgananSemua();
+void langgananUlang();
+void tandaiDiterima(const char* nama);
 void bacaKredensial();
 String tokenSamar();
 String escapeHtml(String s);
@@ -503,6 +511,7 @@ void prosesPerintah(const char* nama, const char* teks) {
   if (strcmp(nama, VAR_GANTI_WIFI) == 0 && value == 1) {
     gantiWifiDiminta = true;
   }
+  tandaiDiterima(nama);
   Serial.printf("RX %s = %d\n", nama, value);
 }
 
@@ -556,11 +565,7 @@ void onMqttConnected() {
   ubidots->add(VAR_GERAK, 0);
   ubidots->add(VAR_GANTI_WIFI, 0);
   ubidots->ubidotsPublish(DEVICE_LABEL);
-  ubidots->ubidotsSubscribe(DEVICE_LABEL, VAR_GERAK);
-  ubidots->ubidotsSubscribe(DEVICE_LABEL, VAR_SPEED);
-  ubidots->ubidotsSubscribe(DEVICE_LABEL, VAR_LENGAN);
-  ubidots->ubidotsSubscribe(DEVICE_LABEL, VAR_CAPIT);
-  ubidots->ubidotsSubscribe(DEVICE_LABEL, VAR_GANTI_WIFI);
+  langgananSemua();
   mqttGagalSejakMs = 0;
   lastWifiStatusMs = 0;
 }
@@ -572,6 +577,7 @@ void handleMqtt() {
   }
   if (ubidots->connected()) {
     ubidots->loop();
+    langgananUlang();
     return;
   }
   if (millis() - lastMqttAttemptMs < MQTT_RETRY_MS && lastMqttAttemptMs != 0) return;
@@ -592,6 +598,39 @@ void publishSensors() {
   int count = 0;
   if (!isnan(suhuObjek))   { ubidots->add(VAR_SUHU_OBJEK, suhuObjek); count++; }
   if (count > 0) ubidots->ubidotsPublish(DEVICE_LABEL);
+}
+
+// =====================================================================
+// SUBSCRIBE ULANG (variabel kontrol yang belum pernah mengirim pesan)
+// =====================================================================
+void langgananSemua() {
+  for (int i = 0; i < SUB_JUMLAH; i++) {
+    subDapat[i] = false;
+    ubidots->ubidotsSubscribe(DEVICE_LABEL, SUB_VARS[i]);
+  }
+  lastSubMs = millis();
+}
+
+void langgananUlang() {
+  if (millis() - lastSubMs < SUB_ULANG_MS) {
+    return;
+  }
+  lastSubMs = millis();
+  for (int i = 0; i < SUB_JUMLAH; i++) {
+    if (subDapat[i]) {
+      continue;
+    }
+    ubidots->ubidotsSubscribe(DEVICE_LABEL, SUB_VARS[i]);
+    Serial.printf("Subscribe ulang %s (belum ada pesan)\n", SUB_VARS[i]);
+  }
+}
+
+void tandaiDiterima(const char* nama) {
+  for (int i = 0; i < SUB_JUMLAH; i++) {
+    if (strcmp(nama, SUB_VARS[i]) == 0) {
+      subDapat[i] = true;
+    }
+  }
 }
 
 // =====================================================================
