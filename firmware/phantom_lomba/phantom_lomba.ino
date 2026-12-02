@@ -102,7 +102,7 @@ const char*         LOGGER_URL           = "https://industrial.api.ubidots->com/
 const size_t        LOGGER_BODY_MAX      = 384;
 
 const unsigned long FIREBASE_DATA_MS    = 5000;   // kirim {"suhu":..,"wifi":true} ke web dosen
-const unsigned long HOTSPOT_RETRY_MS    = 5000;   // jeda coba ulang hotspot bila gagal
+const unsigned long HOTSPOT_RETRY_MS    = 3000;   // kirim ulang hotspot tiap 3 detik bila belum berhasil
 const uint16_t      FIREBASE_TIMEOUT_MS = 4000;
 const float         BATAS_SUHU_DEFAULT  = 50.0;   // bisa diubah dari dashboard (batas_suhu)
 const int           FB_DITOLAK          = -3;     // kode untuk dashboard: suhu di bawah batas
