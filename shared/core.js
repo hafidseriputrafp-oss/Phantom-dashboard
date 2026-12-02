@@ -610,6 +610,16 @@ function uniqueId(name) {
   return id;
 }
 
+const KEY_CAMERA = "phantom_camera_url";
+
+function kameraTersimpan() {
+  try {
+    return localStorage.getItem(KEY_CAMERA) || "";
+  } catch {
+    return "";
+  }
+}
+
 function cameraUrl(raw) {
   const s = String(raw || "").trim();
   if (!s) return "";

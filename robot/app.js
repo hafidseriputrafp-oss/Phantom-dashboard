@@ -22,15 +22,15 @@ const THEMES = [
 ];
 
 const DEFAULT_SETTINGS = {
-  v: 9,
+  v: 10,
   device: "phantom",
   pollInterval: 3,
   theme: "garuda",
   mode: "dark",
   batas: 50,
   mqtt: true,
-  lengan: { min: 0, max: 180, naik: 0, bawa: 60, turun: 180 },
-  capit: { min: 25, max: 140, buka: 25, tutup: 110 },
+  lengan: { min: 0, max: 110, naik: 0, bawa: 60, turun: 110 },
+  capit: { min: 25, max: 120, buka: 25, tutup: 120 },
 };
 
 const ROBOT_VARS = ["suhu_objek", "fb_code", "hotspot"];
@@ -107,10 +107,9 @@ function validasiServo(servo, v) {
 
 function migrateServo(servo, saved, oldVersion) {
   const def = DEFAULT_SETTINGS[servo];
-  if (oldVersion < 8 || !saved) return { ...def };
+  if (oldVersion < 10 || !saved) return { ...def };
   const out = {};
   for (const key of Object.keys(def)) out[key] = Number(saved[key]);
-  if (servo === "capit" && oldVersion < 9 && out.max === 110) out.max = def.max;
   if (validasiServo(servo, out)) return { ...def };
   return out;
 }
@@ -149,7 +148,8 @@ const state = {
   lastChartTs: 0,
   bannerKind: "",
   noteTimers: {},
-  active: { speed: 150, lengan: 0, capit: 110 },
+  active: { speed: 150, lengan: 0, capit: 120 },
+  stepTimer: null,
 };
 
 /* ---------- Utilitas ---------- */
@@ -739,6 +739,7 @@ function ackServer(slot, variable, value, via) {
 
 function onAck(variable, value) {
   robotState[variable] = value;
+  if (VALUE_VARS.includes(variable)) updateStepButtons(variable);
   const slot = variable === "gerak" ? "gerak" : "servo";
   const a = acks[slot];
   const c = a.cycle;
@@ -907,6 +908,7 @@ function showValue(variable) {
   let text = "—";
   if (Number.isFinite(v)) text = `${v}${unit}`;
   $(`#${variable}-out`).textContent = text;
+  updateStepButtons(variable);
   if (variable === "speed") return;
   const presets = state.settings[variable];
   document.querySelectorAll(`.presets[data-servo="${variable}"] [data-preset]`).forEach((b) => {
@@ -978,6 +980,92 @@ function bindValues() {
       vibrate(15);
     });
   });
+}
+
+/* ---------- Tombol − / + (step 5, tahan = ulang tiap 300 ms) ---------- */
+
+const STEP = 5;
+const STEP_REPEAT_MS = 300;
+
+function nilaiSekarang(variable) {
+  if (variable === "speed") {
+    const raw = Number($("#speed").value);
+    if ($("#speed").value !== "" && Number.isFinite(raw)) return Math.round(raw);
+    return state.active.speed;
+  }
+  if (Number.isFinite(robotState[variable])) return robotState[variable];
+  return state.active[variable];
+}
+
+function updateStepButtons(variable) {
+  const r = valueRange(variable);
+  let cur = nilaiSekarang(variable);
+  if (state.stepTimer && state.stepTimer.variable === variable) cur = state.active[variable];
+  document.querySelectorAll(`[data-step-var="${variable}"]`).forEach((b) => {
+    const arah = Number(b.dataset.step);
+    let habis = false;
+    if (Number.isFinite(cur)) {
+      if (arah < 0) habis = cur <= r.min;
+      else habis = cur >= r.max;
+    }
+    b.disabled = habis;
+  });
+}
+
+function langkah(variable, arah, lanjut) {
+  const r = valueRange(variable);
+  let base = nilaiSekarang(variable);
+  if (lanjut) base = state.active[variable];
+  if (!Number.isFinite(base)) base = r.min;
+  const next = Math.min(r.max, Math.max(r.min, Math.round(base) + arah * STEP));
+  if (next === base) return false;
+  $(`#${variable}`).dataset.touched = "1";
+  showClampNote(variable, "");
+  setValue(variable, next, true);
+  vibrate(8);
+  return next !== r.min && next !== r.max;
+}
+
+function berhentiStep() {
+  if (!state.stepTimer) return;
+  clearInterval(state.stepTimer.id);
+  const variable = state.stepTimer.variable;
+  state.stepTimer = null;
+  updateStepButtons(variable);
+}
+
+function mulaiStep(btn) {
+  berhentiStep();
+  const variable = btn.dataset.stepVar;
+  const arah = Math.sign(Number(btn.dataset.step));
+  state.stepTimer = { variable, id: null };
+  if (!langkah(variable, arah, false)) {
+    berhentiStep();
+    return;
+  }
+  state.stepTimer.id = setInterval(() => {
+    if (!langkah(variable, arah, true)) berhentiStep();
+  }, STEP_REPEAT_MS);
+}
+
+function bindSteps() {
+  document.querySelectorAll("[data-step-var]").forEach((b) => {
+    b.addEventListener("pointerdown", (e) => {
+      if (e.button > 0 || b.disabled) return;
+      e.preventDefault();
+      try { b.setPointerCapture(e.pointerId); } catch {}
+      mulaiStep(b);
+    });
+    for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, berhentiStep);
+    b.addEventListener("contextmenu", (e) => e.preventDefault());
+    b.addEventListener("click", (e) => {
+      if (e.detail !== 0 || b.disabled) return;
+      langkah(b.dataset.stepVar, Math.sign(Number(b.dataset.step)), false);
+      updateStepButtons(b.dataset.stepVar);
+    });
+  });
+  $("#speed").addEventListener("input", () => updateStepButtons("speed"));
+  window.addEventListener("blur", berhentiStep);
 }
 
 /* ---------- Monitoring ---------- */
@@ -1542,6 +1630,7 @@ function bindEvents() {
 
   bindPad();
   bindValues();
+  bindSteps();
 
   const form = $("#settings-form");
   form.addEventListener("submit", (e) => {

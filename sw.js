@@ -2,7 +2,7 @@
  * Service worker PHANTOM: hanya menyimpan file statis situs ini (HTML/CSS/JS/ikon/manifest).
  * Request ke Ubidots, CDN, dan stream kamera (beda origin) tidak pernah lewat cache ini.
  */
-const CACHE = "phantom-20261136";
+const CACHE = "phantom-20261137";
 const STATIS = /\.(html|css|js|json|png|svg|ico)$/;
 
 self.addEventListener("install", () => self.skipWaiting());

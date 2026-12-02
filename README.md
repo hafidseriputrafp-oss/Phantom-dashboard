@@ -209,7 +209,7 @@ Dibuat untuk **dua ibu jari**:
 
 - **Kiri (ibu jari kiri):** kotak angka **SPEED** (PWM 0–255) dan teks arah di atas; tombol besar
   **▲ MAJU** dan **▼ MUNDUR** di pojok kiri bawah.
-- **Kanan (ibu jari kanan):** **LENGAN** (NAIK / BAWA / TURUN + kotak angka) dan **CAPIT** (BUKA / TUTUP +
+- **Kanan (ibu jari kanan):** **LENGAN** (NAIK / BAWA BARANG / TURUN + kotak angka) dan **CAPIT** (BUKA / TUTUP +
   kotak angka) di atas; tombol besar **◀ KIRI** dan **▶ KANAN** di pojok kanan bawah.
 - Tahan tombol supaya robot bergerak, lepas untuk berhenti (`gerak=0`, dikirim seketika).
   **Ketuk sekali** = robot bergerak sebentar (minimal 0,25 detik) lalu berhenti, jadi bisa dipakai
@@ -242,13 +242,27 @@ berubah/terkirim.
 | Kotak | Batas (default) |
 |-------|-----------------|
 | SPEED | 0–255 (tetap) |
-| LENGAN | MIN–MAX dari **Batas Servo** (default 0–180) |
-| CAPIT | MIN–MAX dari **Batas Servo** (default 25–140) |
+| LENGAN | MIN–MAX dari **Batas Servo** (default 0–110) |
+| CAPIT | MIN–MAX dari **Batas Servo** (default 25–120, nilai awal 120) |
 
 - Nilai di luar MIN–MAX otomatis dipotong ke batas terdekat, dan muncul teks kecil merah
-  **"dibatasi ke X"**. Contoh dengan default: LENGAN 200 → dikirim 180.
+  **"dibatasi ke X"**. Contoh dengan default: LENGAN 200 → dikirim 110.
 - Angka di sebelah nama (mis. `LENGAN 60°`) adalah nilai aktif terakhir yang dikirim.
-- Tombol preset NAIK/BAWA/TURUN dan BUKA/TUTUP langsung mengirim sudutnya.
+- Tombol preset langsung mengirim sudutnya: NAIK 0, BAWA BARANG 60, TURUN 110; BUKA 25, TUTUP 120.
+
+**Tombol naik/turun pelan (step 5).** Di kiri dan kanan setiap kotak angka ada tombol − dan +.
+Angka di tengahnya adalah nilai sekarang.
+
+| Baris | Tombol − (−5) | Tombol + (+5) | Nilai awal yang dipakai |
+|-------|---------------|---------------|--------------------------|
+| SPEED | `−5` | `+5` | angka di kotak SPEED |
+| LENGAN | `▲ Naik` (0 = atas) | `▼ Turun` | balasan robot terakhir (`ack_lengan`) |
+| CAPIT | `Buka` | `Tutup` | balasan robot terakhir (`ack_capit`) |
+
+- Sekali tekan: nilai berubah ±5, lalu langsung dikirim ke variabel yang sama (`speed` / `lengan` / `capit`).
+- **Ditahan:** nilai berubah ±5 tiap 300 ms dan berhenti saat dilepas. Bisa dengan mouse maupun sentuhan di HP.
+- Nilai tidak bisa melewati batas (lengan 0–110, capit 25–120, speed 0–255). Tombol jadi redup (nonaktif)
+  kalau nilainya sudah di batas.
 
 **Pengaturan (⚙):** device label, interval baca data (default 3 detik), batas hotspot (default
 50 °C, ikut dikirim ke robot sebagai `batas_suhu`), **Jalur cepat MQTT** (default aktif), **Batas Servo**,
@@ -258,8 +272,8 @@ tema warna, dan mode Gelap/Terang. Semua tersimpan di `localStorage` browser itu
 
 | Servo | Kotak | Default |
 |-------|-------|---------|
-| Lengan | MIN, MAX, NAIK, BAWA, TURUN | 0, 180, 0, 60, 180 |
-| Capit | MIN, MAX, BUKA, TUTUP | 25, 140, 25, 110 |
+| Lengan | MIN, MAX, NAIK, BAWA BARANG, TURUN | 0, 110, 0, 60, 110 |
+| Capit | MIN, MAX, BUKA, TUTUP | 25, 120, 25, 120 |
 
 - **SIMPAN** menyimpan ke browser. Nilainya langsung dipakai oleh kotak angka (KIRIM dipotong ke
   MIN–MAX) dan tombol preset. **RESET DEFAULT** mengembalikan dan menyimpan nilai default.
@@ -395,12 +409,12 @@ Catatan wiring:
 
   | Servo | Batas firmware | Arti | Posisi awal saat menyala | Tombol dashboard |
   |-------|----------------|------|--------------------------|------------------|
-  | Lengan (MG996R, arah terbalik) | `LENGAN_MIN`–`LENGAN_MAX` = 0–180° | 0° = naik mentok atas, 180° = turun maksimal | `LENGAN_AWAL` = 0° (NAIK) | NAIK 0°, BAWA 60°, TURUN 180° |
-  | Capit | `CAPIT_MIN`–`CAPIT_MAX` = 25–140° | 25° = buka, makin besar makin menutup | `CAPIT_AWAL` = 110° (TUTUP) | BUKA 25°, TUTUP 110° |
+  | Lengan (MG996R, arah terbalik) | `LENGAN_MIN`–`LENGAN_MAX` = 0–110° | 0° = naik mentok atas, 110° = turun maksimal | `LENGAN_AWAL` = 0° (NAIK) | NAIK 0°, BAWA BARANG 60°, TURUN 110° |
+  | Capit | `CAPIT_MIN`–`CAPIT_MAX` = 25–120° | 25° = buka, 120° = tutup | `CAPIT_AWAL` = 120° (TUTUP) | BUKA 25°, TUTUP 120° |
 
   Rentang dan preset di dashboard diatur di ⚙ Pengaturan → **Batas Servo** (lihat bagian 9). Pengaturan
   lengan/capit lama yang tersimpan di browser otomatis diganti ke default baru (pengaturan versi 8).
-  Versi 9: MAX capit yang masih 110 dinaikkan ke 140; nilai lain tetap. Pengaturan lain tidak disentuh.
+  Versi 10: batas lengan/capit yang tersimpan diganti ke default baru (lengan 0–110, capit 25–120). Pengaturan lain tidak disentuh.
 - Nama client MQTT tetap `garuda13-phantom` (`MQTT_CLIENT`), tidak lagi `00:00:00:00:00:00`.
 - **Balasan (ACK):** setelah perintah dijalankan, robot mengirim `ack_gerak` / `ack_lengan` /
   `ack_capit` ke Ubidots dalam satu publish dari `loop()` (`kirimAck()`), tidak dari callback MQTT.
@@ -485,11 +499,11 @@ Selama WiFi atau MQTT putus, motor selalu berhenti.
 5. Tombol **Pakai default program** menghapus isian tersimpan, sehingga robot kembali memakai `secrets.h`.
 
 Hal lain yang perlu diketahui:
-- Portal menutup sendiri setelah 5 menit, lalu robot kembali ke mode normal.
+- Portal menutup sendiri setelah 3 menit kalau tidak diisi, lalu robot kembali ke mode normal.
 - Sebelum restart ke portal, robot mengirim `ganti_wifi = 0`. Saat tersambung, robot juga mengirim
   `ganti_wifi = 0` sebelum subscribe. Dengan begitu perintah lama tidak membuka portal berulang-ulang.
 - Portal otomatis juga terbuka kalau internet hotspot mati lebih dari 1 menit (MQTT gagal), dan robot
-  kembali normal setelah 5 menit.
+  kembali normal setelah 3 menit.
 - Saat boot, token dibaca dari NVS. Kalau kosong, robot memakai `SECRET_UBIDOTS_TOKEN` dari `secrets.h`.
 - Token disalin ke buffer global `ubidotsToken`, karena library UbidotsESPMQTT hanya menyimpan
   *pointer* token. Objek `Ubidots` baru dibuat di `setup()` setelah token dibaca.
@@ -497,7 +511,40 @@ Hal lain yang perlu diketahui:
 
 > Selama lomba, jangan buka portal. Robot hanya menjadi WiFi `PHANTOM-Setup` selama portal terbuka.
 
-## 13. Pasang dashboard sebagai aplikasi (PWA)
+## 13. Halaman Pengaturan (`/pengaturan/`)
+
+Buka lewat tombol **🛠 Pengaturan** di Beranda, di dashboard builder, atau di header dashboard robot.
+
+1. **Token Ubidots dashboard**
+   - Ada kotak token (tersembunyi, dengan tombol Lihat/Sembunyi), serta tombol **Simpan**, **Tes Token**, dan **Hapus**.
+   - Token hanya disimpan di `localStorage` browser, tidak pernah di kode, file, atau commit.
+   - **Tes Token** mengirim `GET /api/v1.6/devices/phantom/` dengan header `X-Auth-Token`. Arti hasilnya:
+
+     | Hasil | Arti |
+     |-------|------|
+     | 200 | OK |
+     | 401 / 403 | token salah/ditolak |
+     | 402 | batas akun/token penuh |
+     | 429 | terlalu banyak request |
+     | gagal jaringan | tidak ada internet |
+
+   - Setelah **Simpan**, dashboard lain yang sedang terbuka (Robot, Beranda, Data Logger) langsung memakai
+     token baru tanpa refresh. **Hapus** membuat semua dashboard kembali ke layar token.
+2. **WiFi & token robot**
+   - Bagian ini menampilkan status WiFi robot dari `wifi_rssi`: hotspot, IP, sinyal, dan jam update
+     terakhir. Kalau lebih dari 90 detik tidak ada update, statusnya **OFFLINE**.
+   - Tombol **Ganti WiFi / Token Robot** meminta konfirmasi dulu, lalu mengirim `ganti_wifi = 1`.
+     Setelah itu muncul langkahnya:
+     1. Sambungkan HP ke WiFi **PHANTOM-Setup** (password **phantom13**).
+     2. Buka **192.168.4.1** → pilih hotspot baru, isi password, isi Token Ubidots baru → **Save**.
+     3. Robot restart sendiri dan tersambung ke hotspot baru.
+     4. Kalau token robot diganti, ganti juga token dashboard di bagian 1 dengan token yang **sama**.
+   - Mode ganti WiFi otomatis tertutup setelah 3 menit kalau tidak diisi.
+3. **Kamera ESP32-CAM**
+   - Alamat stream (IP atau URL lengkap) disimpan di `localStorage`, sehingga bisa diganti tanpa mengubah kode.
+   - Widget kamera di dashboard yang URL-nya dikosongkan memakai alamat ini.
+
+## 14. Pasang dashboard sebagai aplikasi (PWA)
 
 - **Android (Chrome):** buka Beranda, lalu tekan **📲 Pasang aplikasi**. Bisa juga lewat menu ⋮ → *Install app*.
   Ikon **PHANTOM** muncul di layar utama dan terbuka tanpa bilah alamat. Dashboard robot
