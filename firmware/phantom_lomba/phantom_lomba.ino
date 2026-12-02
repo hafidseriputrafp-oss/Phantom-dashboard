@@ -5,7 +5,9 @@
  *          ESP32Servo, Adafruit MLX90614, RTClib (Adafruit), SD/SPI/Wire (bawaan core ESP32)
  * Kredensial default ada di secrets.h (salin dari secrets.example.h, jangan di-commit).
  * WiFi & token Ubidots bisa diganti tanpa upload ulang: tahan tombol BOOT 3 detik saat robot
- * menyala -> robot restart sebagai WiFi "Phantom-Setup" (hanya untuk setup, tutup sendiri 5 menit).
+ * menyala -> robot restart sebagai WiFi "PHANTOM-Setup" (hanya untuk setup, tutup sendiri 3 menit).
+ * Bisa juga dari tombol GANTI WIFI / TOKEN di dashboard (ganti_wifi = 1), atau otomatis kalau
+ * Ubidots menolak token lebih dari 1 menit.
  * Saat jalan normal robot hanya mode STA ke hotspot HP.
  */
 
@@ -40,7 +42,7 @@
 #define PIN_MOTOR_ENB      4    // L298N ENB -> PWM roda kanan
 #define PIN_SERVO_LENGAN   16
 #define PIN_SERVO_CAPIT    17
-#define PIN_TOMBOL_SETUP   0    // tombol BOOT: tahan 3 dtk = portal Phantom-Setup
+#define PIN_TOMBOL_SETUP   0    // tombol BOOT: tahan 3 dtk = portal PHANTOM-Setup
 
 // ---------- KREDENSIAL ----------
 const char* TOKEN_DEFAULT     = SECRET_UBIDOTS_TOKEN;   // dipakai kalau portal belum diisi
@@ -62,6 +64,8 @@ char VAR_SUHU_OBJEK[]   = "suhu_objek";
 char VAR_ACK_GERAK[]    = "ack_gerak";
 char VAR_ACK_LENGAN[]   = "ack_lengan";
 char VAR_ACK_CAPIT[]    = "ack_capit";
+char VAR_WIFI_RSSI[]    = "wifi_rssi";
+char VAR_GANTI_WIFI[]   = "ganti_wifi";
 char VAR_BATAS_SUHU[]   = "batas_suhu";
 char VAR_KIRIM_HOTSPOT[] = "kirim_hotspot";
 char VAR_HOTSPOT[]      = "hotspot";
@@ -74,18 +78,18 @@ const bool DEBUG_HEAP = true;
 const unsigned long HEAP_LOG_MS = 10000;
 const unsigned long PUBLISH_INTERVAL_MS = 5000;   // kirim suhu ke Ubidots
 const unsigned long SENSOR_INTERVAL_MS  = 1000;   // baca MLX90614
-const unsigned long HEARTBEAT_MS        = 5000;   // dashboard kirim ulang "gerak" tiap 5 dtk hanya saat tombol ditahan lama
-const unsigned long FAILSAFE_TIMEOUT_MS = HEARTBEAT_MS + 3000;   // HP putus saat tombol ditahan -> robot berhenti
-const unsigned long PUBLISH_JEDA_MS     = 1000;   // robot publish ke Ubidots maks. 1x per detik
-const int           MAKS_NILAI          = 5;      // batas nilai per publish library UbidotsESPMQTT
-const unsigned long SUB_ULANG_MS        = 10000;  // subscribe ulang sampai pesan pertama diterima
+const unsigned long HEARTBEAT_MS        = 1500;   // dashboard kirim ulang "gerak" tiap 1,5 dtk saat ditahan
+const unsigned long FAILSAFE_TIMEOUT_MS = HEARTBEAT_MS + 1500;   // toleransi antrean request + jaringan
 const unsigned long MQTT_RETRY_MS       = 3000;
 const unsigned long WIFI_RETRY_MS       = 30000;
 const unsigned long SETUP_TAHAN_MS      = 3000;     // lama tahan tombol BOOT
-const unsigned long SETUP_TIMEOUT_MS    = 300000;   // portal tutup sendiri setelah 5 menit
+const unsigned long SETUP_TIMEOUT_MS    = 180000;   // portal tutup sendiri setelah 3 menit
 const unsigned long SETUP_RESTART_MS    = 1500;
-const char*         SETUP_AP_SSID       = "Phantom-Setup";
-const char*         SETUP_AP_PASS       = "phantom123";
+const unsigned long WIFI_STATUS_MS      = 30000;    // kirim wifi_rssi + ssid/ip ke dashboard
+const unsigned long TOKEN_GAGAL_MS      = 60000;    // token ditolak selama ini -> buka portal otomatis
+const unsigned long PORTAL_JEDA_MS      = 800;      // beri waktu kiriman ganti_wifi=0 sebelum restart
+const char*         SETUP_AP_SSID       = "PHANTOM-Setup";
+const char*         SETUP_AP_PASS       = "phantom13";
 const char*         PREFS_NAMA          = "phantom";
 const long          WIB_OFFSET_S        = 7 * 3600;
 
@@ -110,9 +114,9 @@ const uint8_t  SPEED_DEFAULT     = 150;
 const float    CURVE_RATIO       = 0.4;     // kecepatan roda sisi dalam saat belok melengkung
 const uint8_t  TURN_SPEED        = 255;     // putar di tempat: roda saling menahan, perlu PWM penuh
 
-const int LENGAN_MIN = 0, LENGAN_MAX = 180;    // MG996R terbalik: 0 = naik mentok, 180 = turun maksimal
-const int CAPIT_MIN = 25, CAPIT_MAX = 140;     // 25 = buka, makin besar makin menutup
-const int LENGAN_AWAL = 0, CAPIT_AWAL = 110;
+const int LENGAN_MIN = 0, LENGAN_MAX = 110;    // MG996R terbalik: 0 = naik mentok, 110 = turun maksimal
+const int CAPIT_MIN = 25, CAPIT_MAX = 120;     // 25 = buka, 120 = tutup
+const int LENGAN_AWAL = 0, CAPIT_AWAL = 120;
 const int SERVO_MIN_US = 500, SERVO_MAX_US = 2400;
 
 // ---------- OBJEK ----------
@@ -149,13 +153,11 @@ Ack acks[ACK_JUMLAH] = {
   { false, 0, VAR_ACK_LENGAN },
   { false, 0, VAR_ACK_CAPIT },
 };
-char* SUB_VARS[] = { VAR_GERAK, VAR_SPEED, VAR_LENGAN, VAR_CAPIT, VAR_BATAS_SUHU, VAR_KIRIM_HOTSPOT };
-const int SUB_JUMLAH = sizeof(SUB_VARS) / sizeof(SUB_VARS[0]);
-bool subDapat[SUB_JUMLAH];
-bool mqttWasConnected = false, suhuTunggu = false;
-int mqttPutusCount = 0;
-unsigned long lastSubMs = 0, lastUbiPublishMs = 0;
 unsigned long lastHeapLogMs = 0;
+unsigned long lastWifiStatusMs = 0, mqttGagalSejakMs = 0, tokenTolakSejakMs = 0, portalPadaMs = 0;
+bool gantiWifiDiminta = false;
+char konteksWifi[96];
+String daftarWifi;
 float suhuObjek = NAN;
 float batasSuhu = BATAS_SUHU_DEFAULT;
 int lastFbCode = 0;
@@ -167,8 +169,6 @@ struct FbResult { int code; int jenis; float suhu; };
 volatile bool wantData = false, wantHotspot = false;
 volatile float pendingSuhu = NAN;
 QueueHandle_t fbResults;
-FbResult fbHasil;
-bool fbTunggu = false, hotspotTunggu = false;
 
 void requestHotspot(bool manual);
 
@@ -243,11 +243,7 @@ void prosesPerintah(const char* nama, const char* teks);
 void salinPayload(byte* payload, unsigned int length, char* buf, size_t size);
 bool ambilNama(const char* topic, const char* awalan, const char* akhiran, char* out, size_t size);
 void onMqttMessage(char* topic, byte* payload, unsigned int length);
-void kirimUbidots();
-void langgananSemua();
-void langgananUlang();
-void tandaiDiterima(const char* nama);
-void catatPutus();
+void kirimAck();
 void logHeap();
 void onMqttConnected();
 void handleMqtt();
@@ -272,6 +268,10 @@ void kirimHalaman(String isi);
 void halamanPortal();
 void simpanPortal();
 void resetPortal();
+void publishWifi();
+void handleGantiWifi();
+void masukPortal(const char* alasan);
+void pindaiWifi();
 
 // =====================================================================
 // SETUP & LOOP
@@ -315,11 +315,16 @@ void loop() {
     return;
   }
   cekTombolSetup();
+  handleGantiWifi();
+  if (portalPadaMs != 0) {
+    return;
+  }
   handleWiFi();
   handleMqtt();
   handleFailsafe();
-  kirimUbidots();
+  kirimAck();
   logHeap();
+  publishWifi();
   handleFirebase();
   handleLogger();
 
@@ -529,6 +534,13 @@ void simpanData() {
 }
 
 void simpanKode(int kode) {
+  if (kode == 401 || kode == 402 || kode == 403) {
+    if (tokenTolakSejakMs == 0) {
+      tokenTolakSejakMs = millis();
+    }
+  } else if (kode >= 200 && kode < 300) {
+    tokenTolakSejakMs = 0;
+  }
   if (barisTerbuka) {
     char teks[16];
     snprintf(teks, sizeof(teks), "%d\n", kode);
@@ -686,7 +698,9 @@ void prosesPerintah(const char* nama, const char* teks) {
   } else if (strcmp(nama, VAR_KIRIM_HOTSPOT) == 0) {
     if (value == 1) requestHotspot(true);
   }
-  tandaiDiterima(nama);
+  if (strcmp(nama, VAR_GANTI_WIFI) == 0 && value == 1) {
+    gantiWifiDiminta = true;
+  }
   Serial.printf("RX %s = %d\n", nama, value);
 }
 
@@ -716,9 +730,8 @@ void onMqttMessage(char* topic, byte* payload, unsigned int length) {
   prosesPerintah(nama, teks);
 }
 
-void kirimUbidots() {
+void kirimAck() {
   if (WiFi.status() != WL_CONNECTED || !ubidots->connected()) return;
-  if (millis() - lastUbiPublishMs < PUBLISH_JEDA_MS) return;
   int count = 0;
   for (int i = 0; i < ACK_JUMLAH; i++) {
     if (!acks[i].pending) continue;
@@ -726,32 +739,7 @@ void kirimUbidots() {
     acks[i].pending = false;
     count++;
   }
-  if (fbTunggu && count + 4 <= MAKS_NILAI) {
-    ubidots->add(VAR_FB_CODE, fbHasil.code);
-    ubidots->add(VAR_FB_JENIS, fbHasil.jenis);
-    count += 2;
-    if (!isnan(fbHasil.suhu)) {
-      ubidots->add(VAR_FB_SUHU, fbHasil.suhu);
-      count++;
-    }
-    fbTunggu = false;
-  }
-  if (hotspotTunggu && count < MAKS_NILAI) {
-    ubidots->add(VAR_HOTSPOT, 1);
-    hotspotTunggu = false;
-    count++;
-  }
-  if (suhuTunggu && count < MAKS_NILAI) {
-    if (!isnan(suhuObjek)) {
-      ubidots->add(VAR_SUHU_OBJEK, suhuObjek);
-      count++;
-    }
-    suhuTunggu = false;
-  }
-  if (count > 0) {
-    ubidots->ubidotsPublish(DEVICE_LABEL);
-    lastUbiPublishMs = millis();
-  }
+  if (count > 0) ubidots->ubidotsPublish(DEVICE_LABEL);
 }
 
 void logHeap() {
@@ -765,32 +753,46 @@ void onMqttConnected() {
   tandaiAck(ACK_GERAK, MOVE_STOP);
   ubidots->add(VAR_GERAK, 0);
   ubidots->add(VAR_KIRIM_HOTSPOT, 0);
+  ubidots->add(VAR_GANTI_WIFI, 0);
   ubidots->ubidotsPublish(DEVICE_LABEL);
-  lastUbiPublishMs = millis();
-  mqttWasConnected = true;
-  langgananSemua();
+  ubidots->ubidotsSubscribe(DEVICE_LABEL, VAR_GERAK);
+  ubidots->ubidotsSubscribe(DEVICE_LABEL, VAR_SPEED);
+  ubidots->ubidotsSubscribe(DEVICE_LABEL, VAR_LENGAN);
+  ubidots->ubidotsSubscribe(DEVICE_LABEL, VAR_CAPIT);
+  ubidots->ubidotsSubscribe(DEVICE_LABEL, VAR_BATAS_SUHU);
+  ubidots->ubidotsSubscribe(DEVICE_LABEL, VAR_KIRIM_HOTSPOT);
+  ubidots->ubidotsSubscribe(DEVICE_LABEL, VAR_GANTI_WIFI);
+  mqttGagalSejakMs = 0;
+  lastWifiStatusMs = 0;
 }
 
 void handleMqtt() {
   if (WiFi.status() != WL_CONNECTED) {
-    catatPutus();
+    mqttGagalSejakMs = 0;
     return;
   }
   if (ubidots->connected()) {
     ubidots->loop();
-    langgananUlang();
     return;
   }
-  catatPutus();
   if (millis() - lastMqttAttemptMs < MQTT_RETRY_MS && lastMqttAttemptMs != 0) return;
   lastMqttAttemptMs = millis();
   stopMotors();
-  if (ubidots->connect()) onMqttConnected();
-  else Serial.println("MQTT gagal, coba lagi...");
+  if (ubidots->connect()) {
+    onMqttConnected();
+  } else {
+    if (mqttGagalSejakMs == 0) {
+      mqttGagalSejakMs = millis();
+    }
+    Serial.println("MQTT gagal, coba lagi...");
+  }
 }
 
 void publishSensors() {
-  suhuTunggu = true;
+  if (WiFi.status() != WL_CONNECTED || !ubidots->connected()) return;
+  int count = 0;
+  if (!isnan(suhuObjek)) { ubidots->add(VAR_SUHU_OBJEK, suhuObjek); count++; }
+  if (count > 0) ubidots->ubidotsPublish(DEVICE_LABEL);
 }
 
 // =====================================================================
@@ -861,14 +863,12 @@ void firebaseTask(void*) {
 }
 
 void publishFbResult(const FbResult& r) {
-  if (fbTunggu && fbHasil.jenis == FB_HOTSPOT && r.jenis != FB_HOTSPOT) {
-    return;
-  }
-  fbHasil = r;
-  fbTunggu = true;
-  if (r.jenis == FB_HOTSPOT && r.code >= 200 && r.code < 300) {
-    hotspotTunggu = true;
-  }
+  if (!ubidots->connected()) return;
+  ubidots->add(VAR_FB_CODE, r.code);
+  ubidots->add(VAR_FB_JENIS, r.jenis);
+  if (!isnan(r.suhu)) ubidots->add(VAR_FB_SUHU, r.suhu);
+  if (r.jenis == FB_HOTSPOT && r.code >= 200 && r.code < 300) ubidots->add(VAR_HOTSPOT, 1);
+  ubidots->ubidotsPublish(DEVICE_LABEL);
 }
 
 void requestHotspot(bool manual) {
@@ -912,48 +912,6 @@ void handleFirebase() {
 }
 
 // =====================================================================
-// SUBSCRIBE ULANG & ANTREAN PUBLISH (maks. 1 kiriman per detik)
-// =====================================================================
-void langgananSemua() {
-  for (int i = 0; i < SUB_JUMLAH; i++) {
-    subDapat[i] = false;
-    ubidots->ubidotsSubscribe(DEVICE_LABEL, SUB_VARS[i]);
-  }
-  lastSubMs = millis();
-}
-
-void langgananUlang() {
-  if (millis() - lastSubMs < SUB_ULANG_MS) {
-    return;
-  }
-  lastSubMs = millis();
-  for (int i = 0; i < SUB_JUMLAH; i++) {
-    if (subDapat[i]) {
-      continue;
-    }
-    ubidots->ubidotsSubscribe(DEVICE_LABEL, SUB_VARS[i]);
-    Serial.printf("Subscribe ulang %s (belum ada pesan)\n", SUB_VARS[i]);
-  }
-}
-
-void tandaiDiterima(const char* nama) {
-  for (int i = 0; i < SUB_JUMLAH; i++) {
-    if (strcmp(nama, SUB_VARS[i]) == 0) {
-      subDapat[i] = true;
-    }
-  }
-}
-
-void catatPutus() {
-  if (!mqttWasConnected) {
-    return;
-  }
-  mqttWasConnected = false;
-  mqttPutusCount++;
-  Serial.printf("MQTT terputus (ke-%d), motor berhenti, sambung ulang...\n", mqttPutusCount);
-}
-
-// =====================================================================
 // FAILSAFE
 // =====================================================================
 void handleFailsafe() {
@@ -962,13 +920,13 @@ void handleFailsafe() {
   if (!linkOk || millis() - lastCommandMs > FAILSAFE_TIMEOUT_MS) {
     stopMotors();
     tandaiAck(ACK_GERAK, MOVE_STOP);
-    if (linkOk) Serial.printf("FAILSAFE: tidak ada perintah gerak > %lu ms\n", FAILSAFE_TIMEOUT_MS);
+    if (linkOk) Serial.printf("FAILSAFE: tidak ada heartbeat > %lu ms\n", FAILSAFE_TIMEOUT_MS);
     else Serial.println("FAILSAFE: koneksi terputus");
   }
 }
 
 // =====================================================================
-// PORTAL Phantom-Setup (WiFi + token Ubidots, disimpan di NVS)
+// PORTAL PHANTOM-Setup (WiFi + token Ubidots, disimpan di NVS)
 // =====================================================================
 void bacaKredensial() {
   prefs.begin(PREFS_NAMA, false);
@@ -993,7 +951,7 @@ void bacaKredensial() {
     sumberToken = "default program";
   }
   Serial.printf("Token Ubidots: %s (%s)\n", tokenSamar().c_str(), sumberToken);
-  Serial.println("Tahan tombol BOOT 3 detik untuk membuka portal Phantom-Setup");
+  Serial.println("Tahan tombol BOOT 3 detik untuk membuka portal PHANTOM-Setup");
 }
 
 String tokenSamar() {
@@ -1025,7 +983,7 @@ void cekTombolSetup() {
     return;
   }
   stopMotors();
-  Serial.println("Tombol BOOT ditahan: restart ke portal Phantom-Setup");
+  Serial.println("Tombol BOOT ditahan: restart ke portal PHANTOM-Setup");
   prefs.begin(PREFS_NAMA, false);
   prefs.putBool("setup", true);
   prefs.end();
@@ -1038,7 +996,8 @@ void mulaiPortal() {
   prefs.end();
 
   WiFi.persistent(false);
-  WiFi.mode(WIFI_AP);
+  WiFi.mode(WIFI_AP_STA);
+  pindaiWifi();
   WiFi.softAP(SETUP_AP_SSID, SETUP_AP_PASS);
   dnsPortal.start(53, "*", WiFi.softAPIP());
   portal.on("/", HTTP_GET, halamanPortal);
@@ -1072,7 +1031,7 @@ void kirimHalaman(String isi) {
   String h;
   h.reserve(2600);
   h += F("<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\">");
-  h += F("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Phantom-Setup</title><style>");
+  h += F("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>PHANTOM-Setup</title><style>");
   h += F("body{font-family:sans-serif;background:#070b12;color:#e6edf7;margin:0;padding:16px}");
   h += F("form,.box{max-width:420px;margin:0 auto 12px;background:#111a28;padding:16px;border-radius:12px}");
   h += F("label{display:block;margin:10px 0 4px;font-size:14px}small{color:#8fa3bf}");
@@ -1087,16 +1046,19 @@ void kirimHalaman(String isi) {
 void halamanPortal() {
   String isi;
   isi.reserve(1600);
-  isi += F("<form method=\"post\" action=\"/simpan\"><h2>PHANTOM Setup</h2>");
-  isi += F("<label>Nama WiFi (SSID)</label><input name=\"ssid\" maxlength=\"32\" value=\"");
+  isi += F("<form method=\"post\" action=\"/simpan\"><h2>Configure WiFi</h2>");
+  isi += F("<label>Pilih hotspot</label><input name=\"ssid\" list=\"daftar\" maxlength=\"32\" value=\"");
   isi += escapeHtml(String(wifiSsid));
-  isi += F("\"><label>Password WiFi</label><input name=\"pass\" type=\"password\" maxlength=\"64\" placeholder=\"kosongkan = tetap\">");
+  isi += F("\"><datalist id=\"daftar\">");
+  isi += daftarWifi;
+  isi += F("</datalist><small>Ketuk kolom untuk melihat hotspot di sekitar, atau ketik namanya.</small>");
+  isi += F("<label>Password WiFi</label><input name=\"pass\" type=\"password\" maxlength=\"64\" placeholder=\"kosongkan = tetap\">");
   isi += F("<label>Token Ubidots</label><input id=\"tok\" name=\"token\" type=\"password\" maxlength=\"79\" ");
   isi += F("placeholder=\"kosongkan = tetap\" autocapitalize=\"off\" spellcheck=\"false\">");
   isi += F("<button type=\"button\" class=\"ghost\" onclick=\"var t=document.getElementById('tok');");
   isi += F("if(t.type=='password'){t.type='text'}else{t.type='password'}\">Tampilkan / sembunyikan token</button>");
   isi += "<p><small>Token sekarang: " + tokenSamar() + " (" + sumberToken + ")</small></p>";
-  isi += F("<button>Simpan &amp; restart</button></form>");
+  isi += F("<button>Save</button></form>");
   isi += F("<form method=\"post\" action=\"/default\"><small>Hapus WiFi &amp; token tersimpan, kembali ke isi secrets.h.</small>");
   isi += F("<button class=\"ghost\">Pakai default program</button></form>");
   kirimHalaman(isi);
@@ -1139,4 +1101,76 @@ void resetPortal() {
   Serial.println("PORTAL: kembali ke default program, restart...");
   kirimHalaman(F("<div class=\"box\"><h2>Default dipakai</h2><p>Robot restart memakai isi secrets.h.</p></div>"));
   restartPadaMs = millis();
+}
+
+void pindaiWifi() {
+  daftarWifi = "";
+  int n = WiFi.scanNetworks();
+  for (int i = 0; i < n && i < 15; i++) {
+    String nama = WiFi.SSID(i);
+    if (nama.length() == 0 || daftarWifi.indexOf("\"" + escapeHtml(nama) + "\"") >= 0) {
+      continue;
+    }
+    daftarWifi += "<option value=\"" + escapeHtml(nama) + "\">" + String(WiFi.RSSI(i)) + " dBm</option>";
+  }
+  WiFi.scanDelete();
+  Serial.printf("PORTAL: %d hotspot ditemukan\n", n);
+}
+
+// =====================================================================
+// STATUS WIFI & GANTI WIFI/TOKEN DARI DASHBOARD
+// =====================================================================
+void publishWifi() {
+  if (WiFi.status() != WL_CONNECTED || !ubidots->connected()) {
+    return;
+  }
+  if (lastWifiStatusMs != 0 && millis() - lastWifiStatusMs < WIFI_STATUS_MS) {
+    return;
+  }
+  lastWifiStatusMs = millis();
+  char ssidAman[33];
+  strlcpy(ssidAman, wifiSsid, sizeof(ssidAman));
+  for (int i = 0; ssidAman[i] != '\0'; i++) {
+    if (ssidAman[i] == '"' || ssidAman[i] == '\\') {
+      ssidAman[i] = '_';
+    }
+  }
+  snprintf(konteksWifi, sizeof(konteksWifi), "\"ssid\":\"%s\",\"ip\":\"%s\"", ssidAman, WiFi.localIP().toString().c_str());
+  ubidots->add(VAR_WIFI_RSSI, WiFi.RSSI(), konteksWifi);
+  ubidots->ubidotsPublish(DEVICE_LABEL);
+}
+
+void handleGantiWifi() {
+  if (portalPadaMs != 0) {
+    if (millis() - portalPadaMs > PORTAL_JEDA_MS) {
+      ESP.restart();
+    }
+    return;
+  }
+  if (gantiWifiDiminta) {
+    gantiWifiDiminta = false;
+    masukPortal("diminta dari dashboard (GANTI WIFI / TOKEN)");
+    return;
+  }
+  if (mqttGagalSejakMs != 0 && millis() - mqttGagalSejakMs > TOKEN_GAGAL_MS) {
+    masukPortal("MQTT Ubidots ditolak > 1 menit (token salah/penuh?)");
+    return;
+  }
+  if (tokenTolakSejakMs != 0 && millis() - tokenTolakSejakMs > TOKEN_GAGAL_MS) {
+    masukPortal("Ubidots menolak token > 1 menit (kode 401/402/403)");
+  }
+}
+
+void masukPortal(const char* alasan) {
+  stopMotors();
+  Serial.printf("Buka portal PHANTOM-Setup: %s\n", alasan);
+  if (WiFi.status() == WL_CONNECTED && ubidots->connected()) {
+    ubidots->add(VAR_GANTI_WIFI, 0);
+    ubidots->ubidotsPublish(DEVICE_LABEL);
+    ubidots->loop();
+  }
+  prefs.begin(PREFS_NAMA, false);
+  prefs.putBool("setup", true);
+  prefs.end();
+  portalPadaMs = millis();
 }

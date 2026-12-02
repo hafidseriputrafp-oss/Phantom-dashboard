@@ -5,7 +5,7 @@
 (function () {
   const KEY = "phantom_ubidots_token";
   const OLD_KEYS = ["phantom.token"];
-  const KEY_SIAP = "phantom_ubidots_siap";
+  const KEY_SIAP = "phantom_ubidots_siap2";
   const KEY_SETTINGS = "phantom.settings";
   const API = "https://industrial.api.ubidots.com/api";
   const TIMEOUT_MS = 8000;
@@ -17,9 +17,17 @@
     offline: "Tidak ada koneksi",
     expired: "Token tidak berlaku, masukkan token baru",
     ratelimit: "Ubidots sedang membatasi request. Coba lagi beberapa detik lagi.",
+    pengingat: "Robot juga harus diberi token yang sama. Kalau token lama masih jalan: tekan GANTI WIFI / TOKEN. Kalau token lama sudah penuh: tunggu ±1 menit, robot otomatis membuka PHANTOM-Setup; isi token baru di sana.",
   };
-  const VAR_KONTROL = { gerak: 0, speed: 150, lengan: 0, capit: 110, kirim_hotspot: 0 };
-  const VAR_ROBOT = ["suhu_objek", "hotspot", "fb_code", "fb_jenis", "fb_suhu", "ack_gerak", "ack_lengan", "ack_capit"];
+  const BANNER_STATUS = [401, 402, 403, 429];
+  const ARTI_KODE = {
+    401: "token salah atau tidak punya izin",
+    402: "batas akun habis",
+    403: "token salah atau tidak punya izin",
+    429: "terlalu banyak request, tunggu sebentar",
+  };
+  const VAR_KONTROL = { gerak: 0, speed: 150, lengan: 0, capit: 110, kirim_hotspot: 0, ganti_wifi: 0 };
+  const VAR_ROBOT = ["suhu_objek", "hotspot", "fb_code", "fb_jenis", "fb_suhu", "ack_gerak", "ack_lengan", "ack_capit", "wifi_rssi"];
   const VAR_LOGGER = ["suhu_objek", "data_ke", "http_code"];
 
   let opts = null;
@@ -189,18 +197,149 @@
   }
 
   let menyiapkan = false;
+  let antreToken = "";
 
   async function prepareAccount(token) {
-    if (menyiapkan || !token || baca(KEY_SIAP) === sidik(token)) return;
+    if (!token || baca(KEY_SIAP) === sidik(token)) return;
+    if (menyiapkan) {
+      antreToken = token;
+      return;
+    }
     menyiapkan = true;
     try {
       await tunggu(3000);
-      const robot = await siapkanRobot(token);
-      const logger = await siapkanLogger(token);
-      if (robot && logger && get() === token) tulis(KEY_SIAP, sidik(token));
+      if (get() === token) {
+        const robot = await siapkanRobot(token);
+        const logger = await siapkanLogger(token);
+        if (robot && logger && get() === token) tulis(KEY_SIAP, sidik(token));
+      }
     } finally {
       menyiapkan = false;
     }
+    if (antreToken) {
+      const berikut = antreToken;
+      antreToken = "";
+      prepareAccount(berikut);
+    }
+  }
+
+  /* ---------- Banner token ditolak/penuh (semua halaman) ---------- */
+
+  let banner = null;
+
+  function pasangBanner() {
+    if (banner || !document.body) return banner;
+    const css = document.createElement("style");
+    css.textContent = `.token-banner{position:fixed;left:0;right:0;top:0;z-index:90;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+      padding:6px 12px;background:#b3121b;color:#fff;font:600 0.85rem/1.3 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.4)}
+      .token-banner[hidden]{display:none}.token-banner span{flex:1 1 220px;min-width:0}
+      .token-banner small{display:block;font-weight:500;opacity:.9}
+      @media (max-height:430px){.token-banner{flex-wrap:nowrap;padding:4px 10px;font-size:.78rem}
+      .token-banner span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.token-banner small{display:inline;margin-left:6px}
+      .token-banner button{padding:3px 10px}}
+      .token-banner button{flex:none;font:inherit;font-weight:700;padding:5px 12px;border-radius:8px;border:1px solid #fff;background:#fff;color:#b3121b;cursor:pointer}`;
+    document.head.append(css);
+    banner = document.createElement("div");
+    banner.className = "token-banner";
+    banner.id = "token-banner";
+    banner.setAttribute("role", "alert");
+    banner.hidden = true;
+    const teks = document.createElement("span");
+    const tombol = document.createElement("button");
+    tombol.type = "button";
+    tombol.textContent = "Ganti token";
+    tombol.addEventListener("click", bukaPengaturanToken);
+    banner.append(teks, tombol);
+    document.body.prepend(banner);
+    return banner;
+  }
+
+  function lapor(status) {
+    if (BANNER_STATUS.includes(status)) {
+      if (!get()) return;
+      const b = pasangBanner();
+      if (!b) return;
+      const teks = b.querySelector("span");
+      teks.textContent = `Token Ubidots ditolak/penuh (kode ${status}). Ganti token di Pengaturan.`;
+      const arti = document.createElement("small");
+      arti.textContent = `${status} = ${ARTI_KODE[status]}`;
+      teks.append(arti);
+      b.dataset.kode = String(status);
+      b.hidden = false;
+      return;
+    }
+    if (status >= 200 && status < 300 && banner) banner.hidden = true;
+  }
+
+  function bukaPengaturanToken() {
+    if (opts && opts.openSettings) opts.openSettings();
+    const input = $("set-token");
+    if (input) {
+      input.scrollIntoView({ block: "center" });
+      input.focus();
+    }
+  }
+
+  /* ---------- Kotak token di Pengaturan: Simpan & tes ---------- */
+
+  function isiPengaturan() {
+    const input = $("set-token");
+    if (!input) return;
+    input.value = get();
+    input.type = "password";
+    const r = $("set-token-reveal");
+    if (r) r.textContent = "Lihat";
+    pesanPengaturan("", "");
+    const ingat = $("set-token-reminder");
+    if (ingat) ingat.hidden = true;
+  }
+
+  function pesanPengaturan(teks, jenis) {
+    const el = $("set-token-msg");
+    if (!el) return;
+    el.textContent = teks;
+    el.className = `token-msg ${jenis}`.trim();
+    el.hidden = !teks;
+  }
+
+  async function tesToken(token) {
+    const { device } = pengaturanRobot();
+    const r = await minta("GET", `/v1.6/devices/${encodeURIComponent(device)}/gerak/lv`, token);
+    if (r.status >= 200 && r.status < 300) return { simpan: true, teks: `✅ Berhasil: token bisa membaca ${device}/gerak (nilai ${r.data}).`, jenis: "ok" };
+    if (r.status === 404) return { simpan: true, baru: true, teks: `✅ Token valid. Device "${device}" belum ada (akun baru), dibuat otomatis sekarang.`, jenis: "ok" };
+    if (r.status === 401 || r.status === 403) return { teks: `❌ Gagal: token salah atau tidak punya izin (kode ${r.status}). Token tidak disimpan.`, jenis: "bad" };
+    if (r.status === 402) return { teks: "❌ Gagal: batas akun Ubidots habis (kode 402). Token tidak disimpan.", jenis: "bad" };
+    if (r.status === 429) return { simpan: true, teks: "⚠️ Token disimpan, tapi Ubidots sedang membatasi request (429). Tes lagi sebentar.", jenis: "warn" };
+    if (r.status === 0) return { teks: "❌ Gagal: tidak ada koneksi. Token tidak disimpan.", jenis: "bad" };
+    return { teks: `❌ Gagal: Ubidots menjawab kode ${r.status}. Token tidak disimpan.`, jenis: "bad" };
+  }
+
+  async function simpanDanTes() {
+    const input = $("set-token");
+    const tombol = $("set-token-test");
+    const token = input.value.trim();
+    if (!token) {
+      pesanPengaturan(PESAN.kosong, "bad");
+      return;
+    }
+    tombol.disabled = true;
+    pesanPengaturan("⏳ Mengetes token…", "");
+    const hasil = await tesToken(token);
+    tombol.disabled = false;
+    pesanPengaturan(hasil.teks, hasil.jenis);
+    if (!hasil.simpan) return;
+    const lama = get();
+    save(token);
+    if (banner) banner.hidden = true;
+    if (token !== lama) {
+      const ingat = $("set-token-reminder");
+      if (ingat) {
+        ingat.textContent = PESAN.pengingat;
+        ingat.hidden = false;
+      }
+      if (opts && opts.onTokenChanged) opts.onTokenChanged();
+    }
+    prepareAccount(token);
   }
 
   /* ---------- Layar token ---------- */
@@ -285,12 +424,35 @@
       });
     }
     document.querySelectorAll("[data-token-change]").forEach((b) => b.addEventListener("click", change));
+    const tes = $("set-token-test");
+    if (tes) tes.addEventListener("click", simpanDanTes);
+    const lihat = $("set-token-reveal");
+    if (lihat) {
+      lihat.addEventListener("click", () => {
+        const input = $("set-token");
+        const show = input.type === "password";
+        input.type = show ? "text" : "password";
+        lihat.textContent = show ? "Sembunyi" : "Lihat";
+      });
+    }
+    pasangBanner();
     window.addEventListener("storage", (e) => {
-      if (e.key === KEY && !e.newValue && !terkunci) lock("");
+      if (e.key !== KEY) return;
+      if (!e.newValue) {
+        if (!terkunci) lock("");
+        return;
+      }
+      if (e.newValue === e.oldValue) return;
+      if (banner) banner.hidden = true;
+      if (terkunci) {
+        buka(false);
+        return;
+      }
+      if (opts && opts.onTokenChanged) opts.onTokenChanged();
     });
     if (get()) buka(false);
     else lock("");
   }
 
-  window.PhantomToken = { get, save, clear, check, mount, expire, change, isAuthStatus, prepareAccount, PESAN };
+  window.PhantomToken = { get, save, clear, check, mount, expire, change, isAuthStatus, prepareAccount, lapor, isiPengaturan, PESAN };
 })();

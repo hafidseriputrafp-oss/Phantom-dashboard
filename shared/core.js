@@ -129,6 +129,7 @@ function toast(message, isError = false) {
 
 let bannerKind = "";
 function setBanner(message, kind = "") {
+  if (kind === "auth" || kind === "ratelimit") message = "";
   const b = $("#banner");
   if (!b) return;
   bannerKind = message ? kind : "";
@@ -302,14 +303,12 @@ async function api(method, path, body, token = getToken()) {
   } finally {
     clearTimeout(timer);
   }
+  if (token === getToken()) PhantomToken.lapor(res.status);
   if (res.status === 429) {
     limiter.rateLimited(Number(res.headers.get("Retry-After")));
     throw new ApiError("ratelimit", 429);
   }
-  if (!res.ok) {
-    if (PhantomToken.isAuthStatus(res.status) && token === getToken()) PhantomToken.expire();
-    throw new ApiError(kindFromStatus(res.status), res.status);
-  }
+  if (!res.ok) throw new ApiError(kindFromStatus(res.status), res.status);
   limiter.ok();
   const text = await res.text();
   return text ? JSON.parse(text) : null;
@@ -609,6 +608,16 @@ function uniqueId(name) {
   let id = base;
   while (entry(id)) id = `${base}-${uid().slice(0, 4)}`;
   return id;
+}
+
+const KEY_CAMERA = "phantom_camera_url";
+
+function kameraTersimpan() {
+  try {
+    return localStorage.getItem(KEY_CAMERA) || "";
+  } catch {
+    return "";
+  }
 }
 
 function cameraUrl(raw) {

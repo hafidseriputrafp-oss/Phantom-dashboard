@@ -5,14 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b12">
   <title>Phantom Hub</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="PHANTOM">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Rajdhani:wght@500;600;700&display=swap">
-  <link rel="stylesheet" href="shared/base.css?v=20261133">
+  <link rel="stylesheet" href="shared/base.css?v=20261137">
   <link rel="stylesheet" href="shared/hub.css?v=20261121">
-  <script src="shared/token.js?v=20261133" defer></script>
-  <script src="shared/core.js?v=20261133" defer></script>
-  <script src="home.js?v=20261133" defer></script>
+  <script src="shared/pwa.js?v=20261137" defer></script>
+  <script src="shared/token.js?v=20261137" defer></script>
+  <script src="shared/core.js?v=20261137" defer></script>
+  <script src="home.js?v=20261137" defer></script>
 </head>
 <body>
   <section id="login" class="login" hidden>
@@ -45,7 +51,8 @@
       <div class="clock" aria-label="Jam WIB"><span id="clock-time">--:--:--</span><small id="clock-date"></small></div>
       <div class="top-actions">
         <button class="btn ghost top-btn" type="button" data-token-change aria-label="Ganti token" title="Ganti token"><span aria-hidden="true">🔑</span><span class="lbl">Ganti token</span></button>
-        <button class="btn top-btn settings-btn" id="open-settings" aria-label="Pengaturan"><span aria-hidden="true">⚙</span><span class="lbl">Pengaturan</span></button>
+        <a class="btn top-btn" href="pengaturan/" aria-label="Pengaturan: token, WiFi robot, kamera" title="Pengaturan: token, WiFi robot, kamera"><span aria-hidden="true">🛠</span><span class="lbl">Pengaturan</span></a>
+        <button class="btn top-btn settings-btn" id="open-settings" aria-label="Tampilan dan token" title="Tampilan & token"><span aria-hidden="true">⚙</span><span class="lbl">Tampilan</span></button>
       </div>
     </header>
 
@@ -56,12 +63,14 @@
         <h1>Dashboard</h1>
         <div class="toolbar-actions">
           <button class="btn primary" id="add-dashboard">+ Tambah Dashboard</button>
+          <button class="btn install-btn" type="button" data-install hidden>📲 Pasang aplikasi</button>
           <button class="btn ghost" id="restore-builtins" hidden>Pulihkan bawaan</button>
           <button class="btn ghost" id="export-all">Export JSON</button>
           <button class="btn ghost" id="import-all">Import JSON</button>
           <input type="file" id="import-file" accept="application/json,.json" hidden>
         </div>
       </div>
+      <p id="install-hint" class="install-hint" role="status" hidden></p>
       <div id="dash-grid" class="dash-grid"></div>
     </main>
   </div>
@@ -79,6 +88,16 @@
           <label class="seg"><input type="radio" name="mode" value="dark"><span>🌙 Gelap</span></label>
           <label class="seg"><input type="radio" name="mode" value="light"><span>☀️ Terang</span></label>
         </div>
+      </fieldset>
+      <fieldset class="field token-box">
+        <legend>Token Ubidots</legend>
+        <div class="with-btn">
+          <input id="set-token" type="password" placeholder="BBUS-xxxxxxxx" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Token Ubidots">
+          <button type="button" class="btn ghost" id="set-token-reveal">Lihat</button>
+        </div>
+        <button type="button" class="btn primary" id="set-token-test">Simpan &amp; tes</button>
+        <p id="set-token-msg" class="token-msg" role="status" hidden></p>
+        <p id="set-token-reminder" class="token-reminder" hidden></p>
       </fieldset>
       <div class="dialog-actions">
         <button type="submit" value="save" class="btn primary">Simpan</button>

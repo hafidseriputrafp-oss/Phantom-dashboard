@@ -22,15 +22,15 @@ const THEMES = [
 ];
 
 const DEFAULT_SETTINGS = {
-  v: 9,
+  v: 10,
   device: "phantom",
   pollInterval: 3,
   theme: "garuda",
   mode: "dark",
   batas: 50,
   mqtt: true,
-  lengan: { min: 0, max: 180, naik: 0, bawa: 60, turun: 180 },
-  capit: { min: 25, max: 140, buka: 25, tutup: 110 },
+  lengan: { min: 0, max: 110, naik: 0, bawa: 60, turun: 110 },
+  capit: { min: 25, max: 120, buka: 25, tutup: 120 },
 };
 
 const ROBOT_VARS = ["suhu_objek", "fb_code", "hotspot"];
@@ -38,11 +38,7 @@ const REQUEST_GAP_MS = 1100;
 const REQUEST_TIMEOUT_MS = 8000;
 const BACKOFF_START_MS = 2000;
 const BACKOFF_MAX_MS = 60000;
-const HOLD_HEARTBEAT_MS = 5000;
-const GERAK_ULANG_MS = 2000;
-const GERAK_ULANG_MAKS = 2;
-const STOP_ULANG_MS = 1500;
-const STOP_ULANG_MAKS = 4;
+const HOLD_HEARTBEAT_MS = 1500;
 const RELEASE_SETTLE_MS = 120;
 const TAP_MIN_MS = 250;
 const STOP_PARALLEL_MS = 600;
@@ -52,10 +48,10 @@ const MQTT_LIB = "https://cdn.jsdelivr.net/npm/mqtt@5.16.1/dist/mqtt.min.js";
 const MQTT_LIB_SRI = "sha384-ilRYg/zm2XqUafLvBoGVk40UfNRnvUkYMy+e/JPo4YgsFR6X9Q3jYEkqFQXquX4r";
 const MQTT_URLS = ["wss://industrial.api.ubidots.com:8084/mqtt", "wss://industrial.api.ubidots.com:8084"];
 const MQTT_CONNECT_MS = 5000;
-const ACK_SUB_ULANG_MS = 10000;
 const MQTT_ACK_MS = 1500;
 const CLAMP_NOTE_MS = 4000;
 const ROBOT_ONLINE_MS = 15000;
+const WIFI_STALE_MS = 90000;
 const ROBOT_LATE_MS = 60000;
 const STALE_MS = 20000;
 const CHART_POINTS = 60;
@@ -111,10 +107,9 @@ function validasiServo(servo, v) {
 
 function migrateServo(servo, saved, oldVersion) {
   const def = DEFAULT_SETTINGS[servo];
-  if (oldVersion < 8 || !saved) return { ...def };
+  if (oldVersion < 10 || !saved) return { ...def };
   const out = {};
   for (const key of Object.keys(def)) out[key] = Number(saved[key]);
-  if (servo === "capit" && oldVersion < 9 && out.max === 110) out.max = def.max;
   if (validasiServo(servo, out)) return { ...def };
   return out;
 }
@@ -138,6 +133,7 @@ const state = {
   get token() { return PhantomToken.get(); },
   settings: loadSettings(),
   values: {},
+  wifiReq: 0,
   lastSeen: 0,
   firstSync: true,
   pollTimer: null,
@@ -152,7 +148,8 @@ const state = {
   lastChartTs: 0,
   bannerKind: "",
   noteTimers: {},
-  active: { speed: 150, lengan: 0, capit: 110 },
+  active: { speed: 150, lengan: 0, capit: 120 },
+  stepTimer: null,
 };
 
 /* ---------- Utilitas ---------- */
@@ -191,6 +188,7 @@ function toast(message, isError = false) {
 }
 
 function setBanner(message, kind = "") {
+  if (kind === "auth" || kind === "ratelimit") message = "";
   const b = $("#banner");
   state.bannerKind = message ? kind : "";
   b.hidden = !message;
@@ -283,14 +281,12 @@ async function api(method, path, body, token = state.token) {
   } finally {
     clearTimeout(timer);
   }
+  if (token === state.token) PhantomToken.lapor(res.status);
   if (res.status === 429) {
     limiter.rateLimited(Number(res.headers.get("Retry-After")));
     throw new ApiError("ratelimit", 429);
   }
-  if (!res.ok) {
-    if (PhantomToken.isAuthStatus(res.status) && token === state.token) PhantomToken.expire();
-    throw new ApiError(kindFromStatus(res.status), res.status);
-  }
+  if (!res.ok) throw new ApiError(kindFromStatus(res.status), res.status);
   limiter.ok();
   const text = await res.text();
   return text ? JSON.parse(text) : null;
@@ -304,7 +300,7 @@ function postValues(values) {
 
 /* ---------- Jalur cepat: MQTT over WebSocket langsung ke broker Ubidots ---------- */
 
-const fast = { client: null, ready: false, lib: null, urlIdx: 0, fails: 0, qos: 1, acked: false, ackMiss: 0, timer: null, subTimer: null, ackGot: {} };
+const fast = { client: null, ready: false, lib: null, urlIdx: 0, fails: 0, qos: 1, acked: false, ackMiss: 0, timer: null };
 
 function loadScript(src, integrity) {
   return new Promise((resolve, reject) => {
@@ -324,7 +320,6 @@ function fastWanted() {
 
 function fastStop() {
   clearTimeout(fast.timer);
-  clearInterval(fast.subTimer);
   const c = fast.client;
   fast.client = null;
   fast.ready = false;
@@ -384,22 +379,15 @@ async function fastStart() {
     clearTimeout(fast.timer);
     fast.ready = true;
     fast.fails = 0;
-    fast.ackGot = {};
-    subscribeAck(client);
-    clearInterval(fast.subTimer);
-    fast.subTimer = setInterval(() => {
-      if (fast.client !== client) {
-        clearInterval(fast.subTimer);
-        return;
-      }
-      subscribeAck(client);
-    }, ACK_SUB_ULANG_MS);
+    const dev = state.settings.device;
+    try {
+      client.subscribe(Object.values(ACK_VARS).map((v) => `/v1.6/devices/${dev}/${v}/lv`), { qos: 0 }, () => {});
+    } catch {}
     showNet();
   });
   client.on("message", (topic, payload) => {
     if (fast.client !== client) return;
     const label = String(topic).split("/")[4];
-    fast.ackGot[label] = true;
     const variable = Object.keys(ACK_VARS).find((k) => ACK_VARS[k] === label);
     const text = String(payload);
     let value = Number(text);
@@ -412,15 +400,6 @@ async function fastStart() {
   client.on("close", down);
   client.on("offline", down);
   showNet();
-}
-
-function subscribeAck(client) {
-  const dev = state.settings.device;
-  const topics = Object.values(ACK_VARS).filter((v) => !fast.ackGot[v]).map((v) => `/v1.6/devices/${dev}/${v}/lv`);
-  if (!topics.length) return;
-  try {
-    client.subscribe(topics, { qos: 0 }, () => {});
-  } catch {}
 }
 
 function fastPublish(values) {
@@ -487,7 +466,7 @@ function showNet() {
     : "Perintah dikirim lewat REST API Ubidots";
 }
 
-const READ_VARS = ["suhu_objek", "hotspot", "fb_code", "fb_jenis", "fb_suhu", "speed", "lengan", "capit"];
+const READ_VARS = ["suhu_objek", "hotspot", "fb_code", "fb_jenis", "fb_suhu", "speed", "lengan", "capit", "wifi_rssi"];
 
 async function readValues(token) {
   if (state.readMode === "v2") {
@@ -498,7 +477,7 @@ async function readValues(token) {
         const out = {};
         for (const v of data.results) {
           const lv = v.lastValue;
-          if (lv && lv.value !== undefined && lv.value !== null) out[v.label] = { value: Number(lv.value), ts: Number(lv.timestamp) || 0 };
+          if (lv && lv.value !== undefined && lv.value !== null) out[v.label] = { value: Number(lv.value), ts: Number(lv.timestamp) || 0, ctx: lv.context || null };
         }
         return out;
       }
@@ -515,7 +494,7 @@ async function readValues(token) {
       .catch((e) => (e.kind === "notfound" ? null : Promise.reject(e)));
     const dot = r && r.results && r.results[0];
     if (dot) {
-      out[label] = { value: Number(dot.value), ts: Number(dot.timestamp) || 0 };
+      out[label] = { value: Number(dot.value), ts: Number(dot.timestamp) || 0, ctx: dot.context || null };
     }
   }
   return out;
@@ -591,7 +570,7 @@ async function flush(variable, q) {
 
 /* ---------- Kanal gerak: langsung kirim, berurutan, ketukan tidak hilang ---------- */
 
-const gerak = { queue: [], sent: 0, busy: false, sentAt: 0, dirAt: 0, confirmTimer: null, parallelTimer: null, retryTimer: null, retries: 0 };
+const gerak = { queue: [], sent: 0, busy: false, sentAt: 0, dirAt: 0, confirmTimer: null, parallelTimer: null };
 
 async function deliverGerak(v) {
   const t0 = performance.now();
@@ -645,7 +624,6 @@ async function pumpGerak() {
       try {
         const r = await deliverGerak(v);
         ackServer("gerak", "gerak", v, r);
-        jadwalCekGerak(v, r.via);
         if (state.bannerKind === "ratelimit") setBanner("");
         break;
       } catch (e) {
@@ -671,32 +649,13 @@ function gerakHeartbeat() {
   pumpGerak();
 }
 
-function jadwalCekGerak(v, via) {
-  clearTimeout(gerak.retryTimer);
-  if (via !== "mqtt") return;
-  let jeda = GERAK_ULANG_MS;
-  if (!v) jeda = STOP_ULANG_MS;
-  gerak.retryTimer = setTimeout(() => cekGerak(v), jeda);
-}
-
-function cekGerak(v) {
-  if (gerak.sent !== v || gerak.busy || gerak.queue.length) return;
-  if (robotState.gerak === v || state.drive.dir !== v) return;
-  let maks = GERAK_ULANG_MAKS;
-  if (!v) maks = STOP_ULANG_MAKS;
-  if (gerak.retries >= maks) return;
-  gerak.retries++;
-  gerak.queue.push(v);
-  pumpGerak();
-}
-
 function clearStopGuards() {
   clearTimeout(gerak.parallelTimer);
   clearTimeout(gerak.confirmTimer);
 }
 
 function confirmStop() {
-  if (state.drive.dir || robotState.gerak === 0) return;
+  if (state.drive.dir) return;
   if (gerak.busy || gerak.queue.length) {
     gerak.confirmTimer = setTimeout(confirmStop, 300);
     return;
@@ -713,7 +672,7 @@ function parallelStop() {
 
 /* ---------- Status perintah: dikirim → sampai server → terlaksana robot ---------- */
 
-const ACK_TIMEOUT_MS = 5000;
+const ACK_TIMEOUT_MS = 3000;
 const ACK_VARS = { gerak: "ack_gerak", lengan: "ack_lengan", capit: "ack_capit" };
 const ACK_NAMES = { 0: "STOP", 1: "MAJU", 2: "MUNDUR", 3: "KIRI", 4: "KANAN", 5: "MAJU-KIRI", 6: "MAJU-KANAN", 7: "MUNDUR-KIRI", 8: "MUNDUR-KANAN" };
 const acks = { gerak: { sel: "#ack-gerak", cycle: null, timer: null }, servo: { sel: "#ack-servo", cycle: null, timer: null } };
@@ -780,6 +739,7 @@ function ackServer(slot, variable, value, via) {
 
 function onAck(variable, value) {
   robotState[variable] = value;
+  if (VALUE_VARS.includes(variable)) updateStepButtons(variable);
   const slot = variable === "gerak" ? "gerak" : "servo";
   const a = acks[slot];
   const c = a.cycle;
@@ -840,7 +800,6 @@ function applyDrive() {
   showDrive(dir);
   if (state.drive.dir === dir) return;
   state.drive = { dir };
-  gerak.retries = 0;
   ackBegin("gerak", "gerak", dir);
   if (!dir) {
     stopNow();
@@ -889,7 +848,6 @@ function emergencyStop() {
   clearTimeout(state.releaseTimer);
   state.inputs.clear();
   state.drive = { dir: 0 };
-  gerak.retries = 0;
   showDrive(0);
   vibrate([60, 40, 60]);
   const btn = $("#estop");
@@ -950,6 +908,7 @@ function showValue(variable) {
   let text = "—";
   if (Number.isFinite(v)) text = `${v}${unit}`;
   $(`#${variable}-out`).textContent = text;
+  updateStepButtons(variable);
   if (variable === "speed") return;
   const presets = state.settings[variable];
   document.querySelectorAll(`.presets[data-servo="${variable}"] [data-preset]`).forEach((b) => {
@@ -1021,6 +980,92 @@ function bindValues() {
       vibrate(15);
     });
   });
+}
+
+/* ---------- Tombol − / + (step 5, tahan = ulang tiap 300 ms) ---------- */
+
+const STEP = 5;
+const STEP_REPEAT_MS = 300;
+
+function nilaiSekarang(variable) {
+  if (variable === "speed") {
+    const raw = Number($("#speed").value);
+    if ($("#speed").value !== "" && Number.isFinite(raw)) return Math.round(raw);
+    return state.active.speed;
+  }
+  if (Number.isFinite(robotState[variable])) return robotState[variable];
+  return state.active[variable];
+}
+
+function updateStepButtons(variable) {
+  const r = valueRange(variable);
+  let cur = nilaiSekarang(variable);
+  if (state.stepTimer && state.stepTimer.variable === variable) cur = state.active[variable];
+  document.querySelectorAll(`[data-step-var="${variable}"]`).forEach((b) => {
+    const arah = Number(b.dataset.step);
+    let habis = false;
+    if (Number.isFinite(cur)) {
+      if (arah < 0) habis = cur <= r.min;
+      else habis = cur >= r.max;
+    }
+    b.disabled = habis;
+  });
+}
+
+function langkah(variable, arah, lanjut) {
+  const r = valueRange(variable);
+  let base = nilaiSekarang(variable);
+  if (lanjut) base = state.active[variable];
+  if (!Number.isFinite(base)) base = r.min;
+  const next = Math.min(r.max, Math.max(r.min, Math.round(base) + arah * STEP));
+  if (next === base) return false;
+  $(`#${variable}`).dataset.touched = "1";
+  showClampNote(variable, "");
+  setValue(variable, next, true);
+  vibrate(8);
+  return next !== r.min && next !== r.max;
+}
+
+function berhentiStep() {
+  if (!state.stepTimer) return;
+  clearInterval(state.stepTimer.id);
+  const variable = state.stepTimer.variable;
+  state.stepTimer = null;
+  updateStepButtons(variable);
+}
+
+function mulaiStep(btn) {
+  berhentiStep();
+  const variable = btn.dataset.stepVar;
+  const arah = Math.sign(Number(btn.dataset.step));
+  state.stepTimer = { variable, id: null };
+  if (!langkah(variable, arah, false)) {
+    berhentiStep();
+    return;
+  }
+  state.stepTimer.id = setInterval(() => {
+    if (!langkah(variable, arah, true)) berhentiStep();
+  }, STEP_REPEAT_MS);
+}
+
+function bindSteps() {
+  document.querySelectorAll("[data-step-var]").forEach((b) => {
+    b.addEventListener("pointerdown", (e) => {
+      if (e.button > 0 || b.disabled) return;
+      e.preventDefault();
+      try { b.setPointerCapture(e.pointerId); } catch {}
+      mulaiStep(b);
+    });
+    for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, berhentiStep);
+    b.addEventListener("contextmenu", (e) => e.preventDefault());
+    b.addEventListener("click", (e) => {
+      if (e.detail !== 0 || b.disabled) return;
+      langkah(b.dataset.stepVar, Math.sign(Number(b.dataset.step)), false);
+      updateStepButtons(b.dataset.stepVar);
+    });
+  });
+  $("#speed").addEventListener("input", () => updateStepButtons("speed"));
+  window.addEventListener("blur", berhentiStep);
 }
 
 /* ---------- Monitoring ---------- */
@@ -1112,6 +1157,73 @@ function updateWeb() {
   const btn = $("#btn-hotspot");
   btn.disabled = !(online && suhu && suhu.value >= state.settings.batas);
   btn.title = btn.disabled ? `Aktif saat robot online dan suhu ≥ ${state.settings.batas} °C` : "Minta robot kirim hotspot ke web dosen sekarang";
+}
+
+/* ---------- WiFi robot & ganti WiFi/token (lewat Ubidots: ganti_wifi = 1) ---------- */
+
+function sinyalWifi(rssi) {
+  if (rssi >= -60) return { bars: 4, text: "Kuat", cls: "good" };
+  if (rssi >= -68) return { bars: 3, text: "Sedang", cls: "warn" };
+  if (rssi >= -75) return { bars: 2, text: "Sedang", cls: "warn" };
+  return { bars: 1, text: "Lemah", cls: "bad" };
+}
+
+function updateWifi() {
+  const d = state.values.wifi_rssi;
+  const pill = $("#wifi-sig");
+  const info = $("#wifi-info");
+  pill.className = "pill";
+  info.className = "wifi-info tiny";
+  if (state.wifiReq && Date.now() - state.wifiReq > 600000) state.wifiReq = 0;
+  const baru = d && d.ts > state.wifiReq;
+  if (state.wifiReq && baru) {
+    state.wifiReq = 0;
+    toast("Robot online lagi");
+  }
+  if (state.wifiReq) {
+    pill.textContent = "WIFI · SETUP";
+    pill.classList.add("warn");
+    info.classList.add("wait");
+    info.textContent = `⏳ Menunggu robot... (${ago(Date.now() - state.wifiReq).replace(" lalu", "")}) — isi PHANTOM-Setup di HP`;
+    return;
+  }
+  if (!d || Date.now() - d.ts > WIFI_STALE_MS) {
+    pill.textContent = "WIFI · OFFLINE";
+    pill.classList.add("bad");
+    info.classList.add("off");
+    info.textContent = "Robot offline / belum mengirim status WiFi";
+    return;
+  }
+  const rssi = Math.round(d.value);
+  const sig = sinyalWifi(rssi);
+  pill.classList.add(sig.cls);
+  pill.innerHTML = "";
+  const bars = document.createElement("span");
+  bars.className = `bars b${sig.bars}`;
+  bars.innerHTML = "<i></i><i></i><i></i><i></i>";
+  bars.setAttribute("aria-hidden", "true");
+  pill.append(document.createTextNode("WIFI "), bars, document.createTextNode(`${sig.text} ${rssi} dBm`));
+  const ctx = d.ctx || {};
+  info.innerHTML = "";
+  const ssid = document.createElement("b");
+  ssid.textContent = ctx.ssid || "hotspot ?";
+  info.append(ssid, document.createTextNode(` · IP ${ctx.ip || "?"} · diperbarui ${ago(Date.now() - d.ts)}`));
+  info.title = info.textContent;
+}
+
+function mintaGantiWifi() {
+  const dlg = $("#ganti-wifi");
+  dlg.returnValue = "";
+  dlg.showModal();
+}
+
+function kirimGantiWifi() {
+  releaseAll();
+  send("ganti_wifi", 1);
+  state.wifiReq = Date.now();
+  vibrate(40);
+  toast("Perintah GANTI WIFI dikirim. Sambungkan HP ke PHANTOM-Setup.");
+  updateWifi();
 }
 
 function updateRobotStatus() {
@@ -1256,6 +1368,7 @@ async function poll() {
     updateRobotStatus();
     updateTemp();
     updateWeb();
+    updateWifi();
     updateChart();
   } catch (e) {
     setBanner(errorText(e), e.kind);
@@ -1272,6 +1385,7 @@ function tick() {
   updateRobotStatus();
   updateTemp();
   updateWeb();
+  updateWifi();
 }
 
 /* ---------- Layar penuh & orientasi ---------- */
@@ -1410,6 +1524,7 @@ function openSettings() {
   $("#set-mqtt").checked = s.mqtt;
   isiFormServo(s);
   pesanServo("", false);
+  PhantomToken.isiPengaturan();
   form.elements.theme.value = s.theme;
   form.elements.mode.value = s.mode;
   $("#settings-error").hidden = true;
@@ -1504,6 +1619,10 @@ function bindEvents() {
     vibrate(40);
     toast("Permintaan kirim hotspot dikirim ke robot");
   });
+  $("#btn-ganti-wifi").addEventListener("click", mintaGantiWifi);
+  $("#ganti-wifi").addEventListener("close", () => {
+    if ($("#ganti-wifi").returnValue === "ok") kirimGantiWifi();
+  });
   $("#rotate-skip").addEventListener("click", () => {
     try { sessionStorage.setItem(KEY_PORTRAIT, "1"); } catch {}
     checkOrientation();
@@ -1511,6 +1630,7 @@ function bindEvents() {
 
   bindPad();
   bindValues();
+  bindSteps();
 
   const form = $("#settings-form");
   form.addEventListener("submit", (e) => {
@@ -1581,7 +1701,18 @@ function init() {
   setInterval(tick, 1000);
   setInterval(gerakHeartbeat, 200);
   showNet();
-  PhantomToken.mount({ onReady: showApp, onLock: showLogin });
+  PhantomToken.mount({
+    onReady: showApp,
+    onLock: showLogin,
+    openSettings: () => {
+      if (!$("#settings").open) openSettings();
+    },
+    onTokenChanged: () => {
+      fast.fails = 0;
+      fastStart();
+      poll();
+    },
+  });
 }
 
 init();
