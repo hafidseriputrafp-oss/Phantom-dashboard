@@ -1,15 +1,15 @@
 /*
  * Phantom Kontrol — dashboard robot GARUDA, satu layar landscape untuk HP.
+ * Versi FIREBASE (pengganti Ubidots), database phantom-team29.
  *
- * Variabel Ubidots (device "phantom"):
- *   kirim dari dashboard : gerak (0 stop, 1 maju, 2 mundur, 3 putar kiri, 4 putar kanan,
- *                          5 maju-kiri, 6 maju-kanan, 7 mundur-kiri, 8 mundur-kanan), speed, lengan, capit,
- *                          batas_suhu, kirim_hotspot (1 = minta robot kirim hotspot ke web dosen)
- *   dibaca dari robot    : suhu_objek, hotspot (1 = hotspot sudah diterima web dosen),
- *                          fb_code (HTTP kiriman terakhir ke web dosen), fb_jenis (1 data, 2 hotspot), fb_suhu
+ *   dashboard -> /kontrol : gerak "F|B|L|R|S,nomor", speed/lengan/capit "nilai,nomor",
+ *                           hotspot "nomor" (kirim hotspot cadangan), wifi "nomor" (buka portal Phantom29)
+ *   robot     -> /status  : suhu, batas, gerak, speed, lengan, capit, nomor balasan (gn/sn/ln/cn/hn/wn),
+ *                           ssid, rssi, ip, dd (data suhu terakhir), dh (hotspot terakhir), riw (5 kiriman), hot
  */
 
-const API_BASE = "https://industrial.api.ubidots.com/api";
+const FB_DEFAULT = "https://phantom-team29-default-rtdb.asia-southeast1.firebasedatabase.app";
+const KEY_CHART = "phantom.fb.chart";
 const KEY_SETTINGS = "phantom.settings";
 const KEY_PORTRAIT = "phantom.portraitOk";
 const KEY_FULL_HINT = "phantom.fullHint";
@@ -23,12 +23,10 @@ const THEMES = [
 
 const DEFAULT_SETTINGS = {
   v: 10,
-  device: "phantom",
-  pollInterval: 3,
+  fbUrl: FB_DEFAULT,
   theme: "garuda",
   mode: "dark",
-  batas: 50,
-  mqtt: true,
+  batas: 45,
   lengan: { min: 0, max: 110, naik: 0, bawa: 60, turun: 110 },
   capit: { min: 25, max: 120, buka: 25, tutup: 120 },
 };
@@ -38,7 +36,7 @@ const REQUEST_GAP_MS = 1100;
 const REQUEST_TIMEOUT_MS = 8000;
 const BACKOFF_START_MS = 2000;
 const BACKOFF_MAX_MS = 60000;
-const HOLD_HEARTBEAT_MS = 1500;
+const HOLD_HEARTBEAT_MS = 300;
 const RELEASE_SETTLE_MS = 120;
 const TAP_MIN_MS = 250;
 const STOP_PARALLEL_MS = 600;
@@ -51,11 +49,11 @@ const MQTT_CONNECT_MS = 5000;
 const ACK_SUB_ULANG_MS = 10000;
 const MQTT_ACK_MS = 1500;
 const CLAMP_NOTE_MS = 4000;
-const ROBOT_ONLINE_MS = 15000;
+const ROBOT_ONLINE_MS = 5000;
 const WIFI_STALE_MS = 90000;
 const ROBOT_LATE_MS = 60000;
 const STALE_MS = 20000;
-const CHART_POINTS = 60;
+const CHART_POINTS = 180;
 const WARM_MARGIN = 10;
 const PRIORITY = { poll: 1, control: 2 };
 const RETRYABLE = new Set(["ratelimit", "timeout", "network", "server"]);
@@ -122,20 +120,19 @@ function loadSettings() {
   s.lengan = migrateServo("lengan", saved.lengan, oldVersion);
   s.capit = migrateServo("capit", saved.capit, oldVersion);
   s.batas = num(saved.batas, DEFAULT_SETTINGS.batas);
-  s.pollInterval = Math.max(1, num(s.pollInterval, DEFAULT_SETTINGS.pollInterval));
   if (!THEMES.some((t) => t.id === s.theme)) s.theme = DEFAULT_SETTINGS.theme;
   if (s.mode !== "light") s.mode = "dark";
-  s.mqtt = saved.mqtt !== false;
   s.v = DEFAULT_SETTINGS.v;
   return s;
 }
 
 const state = {
-  get token() { return PhantomToken.get(); },
   settings: loadSettings(),
   values: {},
   wifiReq: 0,
-  fb: { hist: [], at: 0, lastCodeTs: 0, loading: false },
+  wifiSeq: 0,
+  wifiAck: 0,
+  chartPts: [],
   lastSeen: 0,
   firstSync: true,
   pollTimer: null,
@@ -199,345 +196,217 @@ function setBanner(message, kind = "") {
   b.classList.toggle("warn", kind === "notfound" || kind === "ratelimit");
 }
 
-/* ---------- API Ubidots + pembatas 1 request/detik ---------- */
+/* ---------- Firebase (pengganti Ubidots) ---------- */
 
-class ApiError extends Error {
-  constructor(kind, status) {
-    super(kind);
-    this.kind = kind;
-    this.status = status;
-  }
-}
-
-function kindFromStatus(status) {
-  if (PhantomToken.isAuthStatus(status)) return "auth";
-  if (status === 404) return "notfound";
-  if (status === 429) return "ratelimit";
-  if (status >= 500) return "server";
-  return "bad";
-}
+const FB_SDK = "https://www.gstatic.com/firebasejs/10.12.2/";
+const fast = { ready: false };
+const fb = { mode: "", connected: false, offset: 0, write: null, status: null, seq: 0, started: false };
 
 function errorText(e) {
-  switch (e && e.kind) {
-    case "auth": return PhantomToken.PESAN.expired;
-    case "notfound": return "Belum ada data";
-    case "ratelimit": return "Batas request Ubidots tercapai (HTTP 429). Jeda otomatis…";
-    case "offline": return "HP sedang offline. Periksa internet.";
-    case "timeout": return "Ubidots tidak merespons (timeout).";
-    case "network": return "Tidak bisa menghubungi Ubidots. Periksa internet.";
-    case "server": return `Server Ubidots bermasalah (HTTP ${e.status}).`;
-    case "bad": return `Permintaan ditolak Ubidots (HTTP ${e.status}).`;
-    default: return "Terjadi kesalahan tak terduga.";
-  }
+  if (navigator.onLine === false) return "HP sedang offline. Periksa internet.";
+  const m = String((e && (e.code || e.message)) || "");
+  if (/permission|denied|401|403/i.test(m)) return "Ditolak Firebase (cek Rules).";
+  if (m) return `Firebase: ${m}`;
+  return "Tidak bisa menghubungi Firebase. Periksa internet.";
 }
 
-const limiter = {
-  queue: [],
-  pumping: false,
-  last: 0,
-  seq: 0,
-  backoffUntil: 0,
-  backoffMs: 0,
-  run(fn, priority = PRIORITY.poll) {
-    return new Promise((resolve, reject) => {
-      this.queue.push({ fn, priority, resolve, reject, seq: this.seq++ });
-      this.pump();
-    });
-  },
-  async pump() {
-    if (this.pumping) return;
-    this.pumping = true;
-    while (this.queue.length) {
-      this.queue.sort((a, b) => b.priority - a.priority || a.seq - b.seq);
-      const wait = Math.max(this.last + REQUEST_GAP_MS, this.backoffUntil) - Date.now();
-      if (wait > 0) {
-        await sleep(Math.min(wait, 200));
-        continue;
-      }
-      const job = this.queue.shift();
-      this.last = Date.now();
-      Promise.resolve().then(job.fn).then(job.resolve, job.reject);
-    }
-    this.pumping = false;
-  },
-  rateLimited(retryAfterS) {
-    this.backoffMs = Math.min(BACKOFF_MAX_MS, this.backoffMs ? this.backoffMs * 2 : BACKOFF_START_MS);
-    this.backoffUntil = Date.now() + Math.max(this.backoffMs, (retryAfterS || 0) * 1000);
-  },
-  ok() {
-    this.backoffMs = 0;
-  },
-};
-
-async function api(method, path, body, token = state.token) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
-  const headers = { "X-Auth-Token": token };
-  if (body) headers["Content-Type"] = "application/json";
-  let res;
-  try {
-    res = await fetch(API_BASE + path, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: ctrl.signal });
-  } catch (err) {
-    if (err.name === "AbortError") throw new ApiError("timeout");
-    throw new ApiError(navigator.onLine === false ? "offline" : "network");
-  } finally {
-    clearTimeout(timer);
-  }
-  if (token === state.token) PhantomToken.lapor(res.status);
-  if (res.status === 429) {
-    limiter.rateLimited(Number(res.headers.get("Retry-After")));
-    throw new ApiError("ratelimit", 429);
-  }
-  if (!res.ok) throw new ApiError(kindFromStatus(res.status), res.status);
-  limiter.ok();
-  const text = await res.text();
-  return text ? JSON.parse(text) : null;
+function fbUrl() {
+  return String(state.settings.fbUrl || FB_DEFAULT).trim().replace(/\/+$/, "");
 }
 
-const deviceLabel = () => encodeURIComponent(state.settings.device);
-
-function postValues(values) {
-  return api("POST", `/v1.6/devices/${deviceLabel()}/`, values);
+function nomor() {
+  let n = Date.now();
+  if (n <= fb.seq) n = fb.seq + 1;
+  fb.seq = n;
+  return n;
 }
 
-/* ---------- Jalur cepat: MQTT over WebSocket langsung ke broker Ubidots ---------- */
-
-const fast = { client: null, ready: false, lib: null, urlIdx: 0, fails: 0, qos: 1, acked: false, ackMiss: 0, timer: null, subTimer: null, ackGot: {} };
-
-function loadScript(src, integrity) {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = src;
-    s.integrity = integrity;
-    s.crossOrigin = "anonymous";
-    s.onload = resolve;
-    s.onerror = reject;
-    document.head.append(s);
-  });
-}
-
-function fastWanted() {
-  return Boolean(state.token && state.settings.mqtt && !$("#app").hidden && !document.hidden);
-}
-
-function fastStop() {
-  clearTimeout(fast.timer);
-  clearInterval(fast.subTimer);
-  const c = fast.client;
-  fast.client = null;
-  fast.ready = false;
-  if (c) {
-    try { c.end(true); } catch {}
-  }
+function setFbConnected(ok) {
+  fb.connected = ok;
+  fast.ready = ok;
   showNet();
+  if (ok && state.bannerKind === "firebase") setBanner("");
 }
 
-function fastRetry() {
-  clearTimeout(fast.timer);
-  if (!fastWanted()) return;
-  fast.timer = setTimeout(fastStart, fast.fails < 4 ? 3000 : 30000);
+async function fbWrite(obj) {
+  if (!fb.write) throw new Error("belum tersambung ke Firebase");
+  await fb.write(obj);
 }
 
-async function fastStart() {
-  fastStop();
-  if (!fastWanted()) return;
-  try {
-    if (!window.mqtt) await (fast.lib || (fast.lib = loadScript(MQTT_LIB, MQTT_LIB_SRI)));
-  } catch {
-    fast.lib = null;
-    fast.fails++;
-    fastRetry();
-    return;
+function setPath(obj, path, val, merge) {
+  const parts = String(path || "/").split("/").filter(Boolean);
+  if (!parts.length) {
+    if (merge && obj && val && typeof val === "object") return { ...obj, ...val };
+    return val;
   }
-  if (fast.client || !fastWanted()) return;
-  const url = MQTT_URLS[fast.urlIdx % MQTT_URLS.length];
-  let client;
-  try {
-    client = window.mqtt.connect(url, {
-      username: state.token,
-      password: "",
-      clientId: `phantom-web-${Math.random().toString(16).slice(2, 10)}`,
-      keepalive: 10,
-      reconnectPeriod: 0,
-      connectTimeout: MQTT_CONNECT_MS,
-      clean: true,
-    });
-  } catch {
-    fast.urlIdx++;
-    fast.fails++;
-    fastRetry();
-    return;
+  const root = { ...(obj || {}) };
+  let cur = root;
+  for (let i = 0; i < parts.length - 1; i++) {
+    cur[parts[i]] = { ...(cur[parts[i]] || {}) };
+    cur = cur[parts[i]];
   }
-  const down = () => {
-    if (fast.client !== client) return;
-    if (!fast.ready) fast.urlIdx++;
-    fast.fails++;
-    fastStop();
-    fastRetry();
+  const last = parts[parts.length - 1];
+  if (merge && val && typeof val === "object") cur[last] = { ...(cur[last] || {}), ...val };
+  else cur[last] = val;
+  return root;
+}
+
+async function fbStartSdk() {
+  const A = await import(FB_SDK + "firebase-app.js");
+  const D = await import(FB_SDK + "firebase-database.js");
+  const url = fbUrl();
+  const projectId = new URL(url).hostname.split("-default-rtdb")[0];
+  const app = A.initializeApp({ databaseURL: url, projectId }, "phantom");
+  const db = D.getDatabase(app);
+  D.onValue(D.ref(db, "status"), (s) => onStatus(s.val()), (e) => setBanner(errorText(e), "firebase"));
+  D.onValue(D.ref(db, ".info/connected"), (s) => setFbConnected(s.val() === true));
+  D.onValue(D.ref(db, ".info/serverTimeOffset"), (s) => { fb.offset = Number(s.val()) || 0; });
+  fb.write = (obj) => D.update(D.ref(db, "kontrol"), obj);
+  fb.mode = "sdk";
+}
+
+function fbStartRest() {
+  fb.mode = "rest";
+  let cur = null;
+  const es = new EventSource(fbUrl() + "/status.json");
+  const terima = (merge) => (e) => {
+    const m = JSON.parse(e.data);
+    cur = setPath(cur, m.path, m.data, merge);
+    onStatus(cur);
   };
-  fast.client = client;
-  fast.timer = setTimeout(down, MQTT_CONNECT_MS + 500);
-  client.on("connect", () => {
-    if (fast.client !== client) return;
-    clearTimeout(fast.timer);
-    fast.ready = true;
-    fast.fails = 0;
-    fast.ackGot = {};
-    subscribeAck(client);
-    clearInterval(fast.subTimer);
-    fast.subTimer = setInterval(() => {
-      if (fast.client !== client) {
-        clearInterval(fast.subTimer);
-        return;
-      }
-      subscribeAck(client);
-    }, ACK_SUB_ULANG_MS);
-    showNet();
-  });
-  client.on("message", (topic, payload) => {
-    if (fast.client !== client) return;
-    const label = String(topic).split("/")[4];
-    fast.ackGot[label] = true;
-    const variable = Object.keys(ACK_VARS).find((k) => ACK_VARS[k] === label);
-    const text = String(payload);
-    let value = Number(text);
-    if (Number.isNaN(value)) {
-      try { value = Number(JSON.parse(text).value); } catch {}
-    }
-    if (variable && Number.isFinite(value)) onAck(variable, Math.round(value));
-  });
-  client.on("error", down);
-  client.on("close", down);
-  client.on("offline", down);
-  showNet();
+  es.addEventListener("put", terima(false));
+  es.addEventListener("patch", terima(true));
+  es.onopen = () => setFbConnected(true);
+  es.onerror = () => setFbConnected(false);
+  fb.write = (obj) => fetch(fbUrl() + "/kontrol.json", { method: "PATCH", body: JSON.stringify(obj) })
+    .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); });
 }
 
-function subscribeAck(client) {
-  const dev = state.settings.device;
-  const topics = Object.values(ACK_VARS).filter((v) => !fast.ackGot[v]).map((v) => `/v1.6/devices/${dev}/${v}/lv`);
-  if (!topics.length) return;
+async function fbStart() {
+  if (fb.started) return;
+  fb.started = true;
   try {
-    client.subscribe(topics, { qos: 0 }, () => {});
-  } catch {}
+    await fbStartSdk();
+  } catch (e) {
+    console.warn("SDK Firebase gagal, pakai REST", e);
+    fbStartRest();
+  }
 }
 
-function fastPublish(values) {
-  return new Promise((resolve, reject) => {
-    const c = fast.client;
-    if (!fast.ready || !c) {
-      reject(new ApiError("network"));
-      return;
-    }
-    const qos = fast.qos;
-    let done = false;
-    const timer = setTimeout(() => {
-      if (done) return;
-      done = true;
-      fast.ackMiss++;
-      if (!fast.acked && fast.ackMiss >= 2) fast.qos = 0;
-      if (fast.client === c) {
-        fast.fails++;
-        fastStop();
-        fastRetry();
-      }
-      reject(new ApiError("timeout"));
-    }, MQTT_ACK_MS);
-    c.publish(`/v1.6/devices/${state.settings.device}`, JSON.stringify(values), { qos }, (err) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      if (err) {
-        reject(new ApiError("network"));
-        return;
-      }
-      if (qos) {
-        fast.acked = true;
-        fast.ackMiss = 0;
-      }
-      resolve(qos);
-    });
-  });
-}
+const NAMA_KIRIM = { speed: "speed", lengan: "lengan", capit: "capit", kirim_hotspot: "hotspot", ganti_wifi: "wifi" };
 
 async function transmit(values) {
-  if (fast.ready) {
-    try {
-      const qos = await fastPublish(values);
-      return { via: "mqtt", qos };
-    } catch {}
+  const out = {};
+  for (const [k, v] of Object.entries(values)) {
+    const key = NAMA_KIRIM[k];
+    if (!key) continue;
+    const n = nomor();
+    if (key === "hotspot" || key === "wifi") out[key] = String(n);
+    else out[key] = `${Math.round(v)},${n}`;
+    if (key === "wifi") state.wifiSeq = n;
   }
-  await postValues(values);
-  return { via: "rest" };
+  const t0 = performance.now();
+  await fbWrite(out);
+  state.net = { path: "FIREBASE", ms: Math.round(performance.now() - t0) };
+  showNet();
+  return { via: "mqtt", qos: 1 };
 }
 
 function showNet() {
   const box = $("#net");
   if (!box) return;
-  let path = "REST";
-  if (fast.ready) path = "MQTT";
-  else if (fast.client) path = "MQTT…";
-  const ms = state.net.path === path ? state.net.ms : null;
-  $("#net-text").textContent = ms === null ? path : `${path} ${ms} ms`;
-  box.classList.toggle("fast", fast.ready);
-  box.classList.toggle("slow", ms !== null && ms > 800);
-  box.title = fast.ready
-    ? "Perintah dikirim lewat MQTT WebSocket langsung ke broker Ubidots"
-    : "Perintah dikirim lewat REST API Ubidots";
+  const ms = state.net.path === "FIREBASE" ? state.net.ms : null;
+  let text = "FIREBASE";
+  if (!fb.connected) text = "FIREBASE ✕";
+  else if (ms !== null) text = `FIREBASE ${ms} ms`;
+  $("#net-text").textContent = text;
+  box.classList.toggle("fast", fb.connected);
+  box.classList.toggle("slow", !fb.connected || (ms !== null && ms > 800));
+  box.title = fb.connected ? "Perintah dikirim lewat Firebase Realtime Database" : "Dashboard belum tersambung ke Firebase";
 }
 
-const READ_VARS = ["suhu_objek", "hotspot", "fb_code", "fb_jenis", "fb_suhu", "speed", "lengan", "capit", "wifi_rssi"];
+const GERAK_HURUF = { 0: "S", 1: "F", 2: "B", 3: "L", 4: "R" };
+const HURUF_GERAK = { S: 0, F: 1, B: 2, L: 3, R: 4 };
 
-async function readValues(token) {
-  if (state.readMode === "v2") {
-    try {
-      const path = `/v2.0/devices/~${deviceLabel()}/variables/?page_size=200`;
-      const data = await limiter.run(() => api("GET", path, null, token), PRIORITY.poll);
-      if (data && Array.isArray(data.results)) {
-        const out = {};
-        for (const v of data.results) {
-          const lv = v.lastValue;
-          if (lv && lv.value !== undefined && lv.value !== null) out[v.label] = { value: Number(lv.value), ts: Number(lv.timestamp) || 0, ctx: lv.context || null };
-        }
-        return out;
-      }
-    } catch (e) {
-      if (e.kind === "notfound") return {};
-      if (e.kind !== "bad") throw e;
-    }
-    state.readMode = "v1.6";
+function loadHistory() {
+  const c = state.chart;
+  state.chartPts = (store.get(KEY_CHART, []) || []).filter((p) => Array.isArray(p) && p.length === 2).slice(-CHART_POINTS);
+  if (!c) return;
+  for (const [ts, v] of state.chartPts) {
+    c.data.labels.push(clock(ts));
+    c.data.datasets[0].data.push(v);
+    c.data.datasets[1].data.push(state.settings.batas);
+    state.lastChartTs = Math.max(state.lastChartTs, ts);
   }
-  const out = {};
-  for (const label of READ_VARS) {
-    const path = `/v1.6/devices/${deviceLabel()}/${label}/values/?page_size=1`;
-    const r = await limiter.run(() => api("GET", path, null, token), PRIORITY.poll)
-      .catch((e) => (e.kind === "notfound" ? null : Promise.reject(e)));
-    const dot = r && r.results && r.results[0];
-    if (dot) {
-      out[label] = { value: Number(dot.value), ts: Number(dot.timestamp) || 0, ctx: dot.context || null };
-    }
-  }
-  return out;
+  c.update("none");
 }
 
-async function loadHistory() {
-  if (!state.chart) return;
-  try {
-    const path = `/v1.6/devices/${deviceLabel()}/suhu_objek/values/?page_size=${CHART_POINTS}`;
-    const data = await limiter.run(() => api("GET", path), PRIORITY.poll);
-    const dots = (data && data.results ? data.results : []).slice().reverse();
-    if (!dots.length) return;
-    const { labels, datasets } = state.chart.data;
-    labels.length = 0;
-    datasets[0].data.length = 0;
-    datasets[1].data.length = 0;
-    for (const d of dots) {
-      labels.push(clock(d.timestamp));
-      datasets[0].data.push(Number(d.value));
-      datasets[1].data.push(state.settings.batas);
+/* ---------- Status robot dari Firebase (/status) ---------- */
+
+const ackSeq = { gerak: "", ln: null, cn: null };
+
+function angka(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  if (Number.isFinite(n)) return n;
+  return null;
+}
+
+function terimaAck(st, ts) {
+  const g = HURUF_GERAK[st.gerak];
+  const kunciGerak = `${st.gerak},${st.gn}`;
+  if (g !== undefined && kunciGerak !== ackSeq.gerak) {
+    ackSeq.gerak = kunciGerak;
+    onAck("gerak", g);
+  }
+  for (const [servo, kunci] of [["lengan", "ln"], ["capit", "cn"]]) {
+    const v = angka(st[servo]);
+    if (v === null) continue;
+    if (ackSeq[kunci] === null) {
+      ackSeq[kunci] = st[kunci];
+      robotState[servo] = v;
+      updateStepButtons(servo);
+    } else if (String(st[kunci]) !== String(ackSeq[kunci])) {
+      ackSeq[kunci] = st[kunci];
+      onAck(servo, v);
     }
-    state.lastChartTs = Math.max(state.lastChartTs, dots[dots.length - 1].timestamp);
-    state.chart.update("none");
-  } catch {}
+  }
+  if (state.wifiReq && !state.wifiAck && state.wifiSeq && Number(st.wn) >= state.wifiSeq) {
+    state.wifiAck = ts;
+    toast("Robot menerima. Sambungkan HP ke WiFi Phantom29.");
+  }
+}
+
+function onStatus(st) {
+  fb.status = st || null;
+  if (!st || !st.ts) {
+    updateRobotStatus();
+    return;
+  }
+  const ts = Number(st.ts) - fb.offset;
+  if (ts > state.lastSeen) state.lastSeen = ts;
+  const v = {};
+  const suhu = angka(st.suhu);
+  if (suhu !== null) v.suhu_objek = { value: suhu, ts, ctx: null };
+  v.hotspot = { value: st.hot ? 1 : 0, ts, ctx: null };
+  for (const k of VALUE_VARS) {
+    const x = angka(st[k]);
+    if (x !== null) v[k] = { value: x, ts, ctx: null };
+  }
+  if (st.ssid !== undefined && !st.portal) v.wifi_rssi = { value: Number(st.rssi), ts, ctx: { ssid: st.ssid, ip: st.ip } };
+  state.values = v;
+  const batas = angka(st.batas);
+  if (batas !== null && batas !== state.settings.batas) {
+    state.settings.batas = batas;
+    refreshBatasLine();
+  }
+  terimaAck(st, ts);
+  syncValues();
+  updateRobotStatus();
+  updateTemp();
+  updateWeb();
+  updateWifi();
+  updateChart();
 }
 
 /* ---------- Kirim perintah (digabung per variabel, urut prioritas) ---------- */
@@ -567,7 +436,7 @@ async function flush(variable, q) {
       return transmit({ [variable]: sent });
     };
     try {
-      const r = await (fast.ready ? job() : limiter.run(job, q.priority));
+      const r = await job();
       if (ACK_VARS[variable]) ackServer("servo", variable, sent, r);
       tries = 0;
     } catch (e) {
@@ -593,19 +462,11 @@ const gerak = { queue: [], sent: 0, busy: false, sentAt: 0, dirAt: 0, confirmTim
 
 async function deliverGerak(v) {
   const t0 = performance.now();
-  if (fast.ready) {
-    try {
-      const qos = await fastPublish({ gerak: v });
-      state.net = { path: "MQTT", ms: qos ? Math.round(performance.now() - t0) : null };
-      showNet();
-      return { via: "mqtt", qos };
-    } catch {}
-  }
-  limiter.last = Date.now();
-  await postValues({ gerak: v });
-  state.net = { path: "REST", ms: Math.round(performance.now() - t0) };
+  const huruf = GERAK_HURUF[v] || "S";
+  await fbWrite({ gerak: `${huruf},${nomor()}` });
+  state.net = { path: "FIREBASE", ms: Math.round(performance.now() - t0) };
   showNet();
-  return { via: "rest" };
+  return { via: "mqtt", qos: 1 };
 }
 
 function queueGerak(v) {
@@ -727,7 +588,7 @@ function ackRender(slot) {
 function ackBegin(slot, variable, value) {
   const a = acks[slot];
   clearTimeout(a.timer);
-  a.cycle = { variable, value, got: value, t0: performance.now(), stage: "sent", rest: !fast.ready, ms: 0 };
+  a.cycle = { variable, value, got: value, t0: performance.now(), stage: "sent", rest: false, ms: 0 };
   if (variable !== "gerak") {
     const list = recentServo[variable];
     a.cycle.entry = { value, t: Date.now(), acked: false };
@@ -736,7 +597,7 @@ function ackBegin(slot, variable, value) {
   }
   if (variable === "gerak" && robotState.gerak === value && gerak.sent === value && !gerak.busy && !gerak.queue.length) {
     a.cycle.stage = "already";
-  } else if (fast.ready) {
+  } else {
     a.timer = setTimeout(() => {
       if (a.cycle && a.cycle.stage !== "done" && a.cycle.stage !== "already") {
         a.cycle.stage = "fail";
@@ -796,14 +657,9 @@ const DIR_VEC = { 1: [1, 0], 2: [-1, 0], 3: [0, -1], 4: [0, 1], 5: [1, -1], 6: [
 const VEC_DIR = { "1,0": 1, "-1,0": 2, "0,-1": 3, "0,1": 4, "1,-1": 5, "1,1": 6, "-1,-1": 7, "-1,1": 8 };
 
 function combineDirs() {
-  let v = 0;
-  let h = 0;
-  for (const dir of state.inputs.values()) {
-    const [dv, dh] = DIR_VEC[dir];
-    if (dv) v = dv;
-    if (dh) h = dh;
-  }
-  return VEC_DIR[`${v},${h}`] || 0;
+  let dir = 0;
+  for (const d of state.inputs.values()) dir = d;
+  return dir;
 }
 
 function showDrive(dir) {
@@ -1129,10 +985,8 @@ function updateTemp() {
   $("#temp-sub").textContent = `batas hotspot ${batas} °C · ${ago(age)}`;
 }
 
-const FB_VARS = ["fb_code", "fb_jenis", "fb_suhu"];
 const FB_JENIS = { 1: "DATA SUHU", 2: "HOTSPOT" };
-const FB_STALE_MS = 30000;
-const FB_JOIN_MS = 2000;
+const FB_STALE_MS = 15000;
 const FB_RIWAYAT = 5;
 const WIB = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const LAYAR_PENDEK = window.matchMedia("(max-height: 420px)");
@@ -1145,71 +999,28 @@ function statusKode(code) {
   if (code >= 200 && code < 300) return { icon: "✅", text: "Terkirim ke web dosen", cls: "ok" };
   if (code === 401 || code === 403) return { icon: "❌", text: "Ditolak web dosen (database dikunci)", cls: "bad" };
   if (code === -3) return { icon: "⚠️", text: "Ditolak robot: suhu di bawah batas", cls: "warn" };
-  return { icon: "❌", text: "Gagal tersambung ke server", cls: "bad" };
+  if (code === 404) return { icon: "❌", text: "Alamat web dosen salah", cls: "bad" };
+  if (code === -11) return { icon: "❌", text: "Waktu habis (internet lambat)", cls: "bad" };
+  if (code < 0) return { icon: "❌", text: "Gagal tersambung ke server", cls: "bad" };
+  return { icon: "❌", text: `Ditolak web dosen (HTTP ${code})`, cls: "bad" };
 }
 
-function dotTerdekat(list, ts) {
-  let best = null;
-  for (const d of list) {
-    const jarak = Math.abs(d.ts - ts);
-    if (jarak <= FB_JOIN_MS && (!best || jarak < Math.abs(best.ts - ts))) best = d;
-  }
-  return best;
-}
-
-function susunKiriman(codes, jenis, suhu) {
-  return codes.map((c) => {
-    const j = dotTerdekat(jenis, c.ts);
-    const t = dotTerdekat(suhu, c.ts);
-    let nilaiJenis = null;
-    if (j) nilaiJenis = Math.round(j.value);
-    let nilaiSuhu = null;
-    if (t && Number.isFinite(t.value)) nilaiSuhu = t.value;
-    return { ts: c.ts, code: Math.round(c.value), jenis: nilaiJenis, suhu: nilaiSuhu };
-  });
-}
-
-async function loadFbHistory() {
-  if (state.fb.loading) return;
-  state.fb.loading = true;
-  try {
-    const hasil = {};
-    for (const v of FB_VARS) {
-      const path = `/v1.6/devices/${deviceLabel()}/${v}/values/?page_size=20`;
-      const data = await limiter.run(() => api("GET", path), PRIORITY.poll)
-        .catch((e) => (e.kind === "notfound" ? { results: [] } : Promise.reject(e)));
-      hasil[v] = ((data && data.results) || []).map((d) => ({ ts: Number(d.timestamp) || 0, value: Number(d.value) }));
-    }
-    state.fb.hist = susunKiriman(hasil.fb_code, hasil.fb_jenis, hasil.fb_suhu);
-    state.fb.lastCodeTs = state.fb.hist.reduce((m, k) => Math.max(m, k.ts), 0);
-    state.fb.at = Date.now();
-    updateWeb();
-  } catch {
-    state.fb.at = Date.now();
-  } finally {
-    state.fb.loading = false;
-  }
-}
-
-function cekRiwayatFb() {
-  const fc = state.values.fb_code;
-  const umur = Date.now() - state.fb.at;
-  if (umur > 60000 || (fc && fc.ts > state.fb.lastCodeTs && umur > 15000)) loadFbHistory();
+function kiriman(k) {
+  if (!k || !Number(k.j)) return null;
+  return { jam: k.w, code: Math.round(Number(k.k)), jenis: Number(k.j), suhu: angka(k.s) };
 }
 
 function kirimanWeb() {
-  const list = state.fb.hist.slice();
-  const fc = state.values.fb_code;
-  if (fc && !list.some((k) => Math.abs(k.ts - fc.ts) <= 1000)) {
-    const j = state.values.fb_jenis;
-    const t = state.values.fb_suhu;
-    let jenis = null;
-    if (j && Math.abs(j.ts - fc.ts) <= FB_JOIN_MS) jenis = Math.round(j.value);
-    let suhu = null;
-    if (t && Math.abs(t.ts - fc.ts) <= FB_JOIN_MS && Number.isFinite(t.value)) suhu = t.value;
-    list.push({ ts: fc.ts, code: Math.round(fc.value), jenis, suhu });
-  }
-  return list.sort((a, b) => b.ts - a.ts);
+  const st = fb.status;
+  if (!st || !st.riw) return [];
+  let riw = st.riw;
+  if (!Array.isArray(riw)) riw = Object.keys(riw).sort((a, b) => a - b).map((k) => riw[k]);
+  return riw.map(kiriman).filter(Boolean);
+}
+
+function jamKiriman(k) {
+  if (k.jam && k.jam !== "--:--:--") return k.jam;
+  return "—";
 }
 
 function teksSuhu(suhu) {
@@ -1230,9 +1041,9 @@ function barisWeb(el, label, k, kosong) {
   const st = statusKode(k.code);
   el.classList.add(st.cls);
   const isi = document.createElement("span");
-  isi.textContent = ` ${st.icon} ${k.code} · ${teksSuhu(k.suhu)} · ${jamWib(k.ts)} · ${st.text}`;
+  isi.textContent = ` ${st.icon} ${k.code} · ${teksSuhu(k.suhu)} · ${jamKiriman(k)} · ${st.text}`;
   el.append(b, isi);
-  el.title = `${label}: ${st.icon} ${st.text} — kode ${k.code}, suhu ${teksSuhu(k.suhu)}, jam ${jamWib(k.ts)} WIB`;
+  el.title = `${label}: ${st.icon} ${st.text} — kode ${k.code}, suhu ${teksSuhu(k.suhu)}, jam ${jamKiriman(k)}`;
 }
 
 function isiRiwayat(tbody, list) {
@@ -1252,7 +1063,7 @@ function isiRiwayat(tbody, list) {
     tr.className = st.cls;
     let jenis = "?";
     if (FB_JENIS[k.jenis]) jenis = FB_JENIS[k.jenis];
-    for (const teks of [jamWib(k.ts), jenis, teksSuhu(k.suhu), String(k.code), `${st.icon} ${st.text}`]) {
+    for (const teks of [jamKiriman(k), jenis, teksSuhu(k.suhu), String(k.code), `${st.icon} ${st.text}`]) {
       const td = document.createElement("td");
       td.textContent = teks;
       tr.append(td);
@@ -1264,18 +1075,15 @@ function isiRiwayat(tbody, list) {
 function bukaRiwayatWeb() {
   isiRiwayat($("#web-riwayat-body"), kirimanWeb());
   $("#web-riwayat").showModal();
-  loadFbHistory().then(() => isiRiwayat($("#web-riwayat-body"), kirimanWeb()));
 }
 
 function updateWeb() {
   const list = kirimanWeb();
-  const terakhirData = list.find((k) => k.jenis === 1);
-  const terakhirHs = list.find((k) => k.jenis === 2);
-  barisWeb($("#web-data"), "DATA SUHU", terakhirData, "belum ada kiriman");
-  barisWeb($("#web-hs"), "HOTSPOT", terakhirHs, "belum ada kiriman");
+  const st = fb.status || {};
+  barisWeb($("#web-data"), "DATA SUHU", kiriman(st.dd), "belum ada kiriman");
+  barisWeb($("#web-hs"), "HOTSPOT", kiriman(st.dh), "belum ada kiriman");
 
-  const hs = state.values.hotspot;
-  const hsOk = (hs && hs.value >= 1) || list.some((k) => k.jenis === 2 && k.code >= 200 && k.code < 300);
+  const hsOk = Boolean(st.hot);
   const pill = $("#web-hotspot");
   pill.className = "pill";
   if (hsOk) {
@@ -1290,8 +1098,8 @@ function updateWeb() {
   const box = $("#web-last");
   box.className = "web-last tiny warn";
   box.hidden = true;
-  if (list.length && Date.now() - list[0].ts > FB_STALE_MS) {
-    const teks = `⚠️ Robot belum mengirim (offline?) · terakhir ${jamWib(list[0].ts)} WIB`;
+  if (state.lastSeen && Date.now() - state.lastSeen > FB_STALE_MS) {
+    const teks = `⚠️ Robot belum mengirim (offline?) · terakhir ${jamWib(state.lastSeen)} WIB`;
     if (LAYAR_PENDEK.matches) {
       const row = $("#web-data");
       row.className = "web-row tiny warn";
@@ -1312,7 +1120,7 @@ function updateWeb() {
   btn.title = btn.disabled ? `Aktif saat robot online dan suhu ≥ ${state.settings.batas} °C` : "Minta robot kirim hotspot ke web dosen sekarang";
 }
 
-/* ---------- WiFi robot & ganti WiFi/token (lewat Ubidots: ganti_wifi = 1) ---------- */
+/* ---------- WiFi robot & ganti WiFi (lewat Firebase: wifi = nomor) ---------- */
 
 function sinyalWifi(rssi) {
   if (rssi >= -60) return { bars: 4, text: "Kuat", cls: "good" };
@@ -1328,16 +1136,17 @@ function updateWifi() {
   pill.className = "pill";
   info.className = "wifi-info tiny";
   if (state.wifiReq && Date.now() - state.wifiReq > 600000) state.wifiReq = 0;
-  const baru = d && d.ts > state.wifiReq;
+  const baru = state.wifiAck && d && d.ts > state.wifiAck + 2000;
   if (state.wifiReq && baru) {
     state.wifiReq = 0;
+    state.wifiAck = 0;
     toast("Robot online lagi");
   }
   if (state.wifiReq) {
     pill.textContent = "WIFI · SETUP";
     pill.classList.add("warn");
     info.classList.add("wait");
-    info.textContent = `⏳ Menunggu robot... (${ago(Date.now() - state.wifiReq).replace(" lalu", "")}) — isi PHANTOM-Setup di HP`;
+    info.textContent = `⏳ Menunggu robot... (${ago(Date.now() - state.wifiReq).replace(" lalu", "")}) — isi Phantom29 di HP`;
     return;
   }
   if (!d || Date.now() - d.ts > WIFI_STALE_MS) {
@@ -1374,8 +1183,9 @@ function kirimGantiWifi() {
   releaseAll();
   send("ganti_wifi", 1);
   state.wifiReq = Date.now();
+  state.wifiAck = 0;
   vibrate(40);
-  toast("Perintah GANTI WIFI dikirim. Sambungkan HP ke PHANTOM-Setup.");
+  toast("Perintah GANTI WIFI dikirim. Tunggu robot membuka Phantom29.");
   updateWifi();
 }
 
@@ -1486,6 +1296,9 @@ function updateChart() {
     c.data.labels.shift();
     c.data.datasets.forEach((ds) => ds.data.shift());
   }
+  state.chartPts.push([d.ts, d.value]);
+  while (state.chartPts.length > CHART_POINTS) state.chartPts.shift();
+  store.set(KEY_CHART, state.chartPts);
   c.update("none");
 }
 
@@ -1496,42 +1309,9 @@ function refreshBatasLine() {
   c.update("none");
 }
 
-/* ---------- Polling ---------- */
+/* ---------- Jam ---------- */
 
-function schedulePoll(delay) {
-  clearTimeout(state.pollTimer);
-  state.pollTimer = setTimeout(poll, delay);
-}
-
-async function poll() {
-  clearTimeout(state.pollTimer);
-  if (!state.token || document.hidden || $("#app").hidden) return;
-  const driving = state.drive.dir || gerak.busy || gerak.queue.length || Date.now() - gerak.sentAt < POLL_RESUME_MS;
-  if (driving && !fast.ready) {
-    schedulePoll(800);
-    return;
-  }
-  if (state.polling) return;
-  state.polling = true;
-  try {
-    state.values = await readValues();
-    seedRobotState(state.values);
-    if (state.bannerKind) setBanner("");
-    syncValues();
-    updateRobotStatus();
-    updateTemp();
-    updateWeb();
-    updateWifi();
-    updateChart();
-    cekRiwayatFb();
-  } catch (e) {
-    setBanner(errorText(e), e.kind);
-    updateRobotStatus();
-  } finally {
-    state.polling = false;
-  }
-  if (state.token && !document.hidden) schedulePoll(state.settings.pollInterval * 1000);
-}
+function schedulePoll() {}
 
 function tick() {
   $("#clock").textContent = clock(Date.now());
@@ -1672,13 +1452,9 @@ function resetServo() {
 function openSettings() {
   const form = $("#settings-form");
   const s = state.settings;
-  $("#set-device").value = s.device;
-  $("#set-interval").value = s.pollInterval;
-  $("#set-batas").value = s.batas;
-  $("#set-mqtt").checked = s.mqtt;
+  $("#set-device").value = fbUrl();
   isiFormServo(s);
   pesanServo("", false);
-  PhantomToken.isiPengaturan();
   form.elements.theme.value = s.theme;
   form.elements.mode.value = s.mode;
   $("#settings-error").hidden = true;
@@ -1689,16 +1465,11 @@ function openSettings() {
 function applySettings() {
   const form = $("#settings-form");
   const s = state.settings;
-  const device = $("#set-device").value.trim() || DEFAULT_SETTINGS.device;
-  const batas = Math.min(300, Math.max(20, num($("#set-batas").value, s.batas)));
-  const batasChanged = batas !== s.batas;
-  const deviceChanged = device !== s.device;
+  const lama = fbUrl();
+  const url = ($("#set-device").value.trim() || FB_DEFAULT).replace(/\/+$/, "");
   const next = {
     ...s,
-    device,
-    batas,
-    pollInterval: Math.min(60, Math.max(1, num($("#set-interval").value, s.pollInterval))),
-    mqtt: $("#set-mqtt").checked,
+    fbUrl: url,
     theme: form.elements.theme.value || s.theme,
     mode: form.elements.mode.value || s.mode,
     lengan: { ...s.lengan },
@@ -1711,52 +1482,26 @@ function applySettings() {
   }
   state.settings = next;
   saveSettings();
-  if (deviceChanged || next.mqtt !== s.mqtt) {
-    fast.fails = 0;
-    fastStart();
-  }
   applyValueLimits();
-  if (deviceChanged) {
-    state.readMode = "v2";
-    state.firstSync = true;
-    state.lastSeen = 0;
-    state.values = {};
-    state.fb = { hist: [], at: 0, lastCodeTs: 0, loading: false };
-    initChart();
-    loadHistory();
-  } else {
-    refreshBatasLine();
-  }
-  if (batasChanged) send("batas_suhu", batas);
+  refreshBatasLine();
   toast("Pengaturan disimpan");
-  poll();
+  if (url !== lama) setTimeout(() => location.reload(), 600);
 }
 
-/* ---------- Layar token (shared/token.js) ---------- */
-
-function showLogin() {
-  releaseAll();
-  clearTimeout(state.pollTimer);
-  if ($("#settings").open) $("#settings").close();
-  $("#app").hidden = true;
-  setTimeout(() => { if ($("#app").hidden) fastStop(); }, 1500);
-  checkOrientation();
-}
+/* ---------- Tampilan awal ---------- */
 
 function showApp() {
   $("#app").hidden = false;
-  state.readMode = "v2";
   state.firstSync = true;
   state.lastSeen = 0;
   initChart();
+  loadHistory();
   applyValueLimits();
   updateRobotStatus();
   updateTemp();
   updateWeb();
   checkOrientation();
-  fast.fails = 0;
-  fastStart();
-  poll().then(loadHistory).then(loadFbHistory);
+  fbStart();
 }
 
 /* ---------- Event ---------- */
@@ -1826,21 +1571,10 @@ function bindEvents() {
 
   window.addEventListener("blur", releaseAll);
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      releaseAll();
-      clearTimeout(state.pollTimer);
-      setTimeout(() => { if (document.hidden) fastStop(); }, 2000);
-    } else if (state.token && !$("#app").hidden) {
-      poll();
-      if (!fast.client) fastStart();
-    }
+    if (document.hidden) releaseAll();
   });
-  window.addEventListener("online", () => {
-    if (!state.token) return;
-    poll();
-    if (!fast.ready) fastStart();
-  });
-  window.addEventListener("offline", () => setBanner(errorText({ kind: "offline" }), "offline"));
+  window.addEventListener("online", () => setBanner(""));
+  window.addEventListener("offline", () => setBanner("HP sedang offline. Periksa internet.", "offline"));
   window.addEventListener("resize", checkOrientation);
   document.addEventListener("fullscreenchange", () => {
     $("#btn-full").textContent = document.fullscreenElement ? "🗗" : "⛶";
@@ -1855,20 +1589,9 @@ function init() {
   bindEvents();
   tick();
   setInterval(tick, 1000);
-  setInterval(gerakHeartbeat, 200);
+  setInterval(gerakHeartbeat, 100);
   showNet();
-  PhantomToken.mount({
-    onReady: showApp,
-    onLock: showLogin,
-    openSettings: () => {
-      if (!$("#settings").open) openSettings();
-    },
-    onTokenChanged: () => {
-      fast.fails = 0;
-      fastStart();
-      poll();
-    },
-  });
+  showApp();
 }
 
 init();

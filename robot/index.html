@@ -11,37 +11,17 @@
   <link rel="apple-touch-icon" href="../icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="PHANTOM">
-  <link rel="preconnect" href="https://industrial.api.ubidots.com" crossorigin>
+  <link rel="preconnect" href="https://phantom-team29-default-rtdb.asia-southeast1.firebasedatabase.app" crossorigin>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Rajdhani:wght@500;600;700&display=swap">
-  <link rel="stylesheet" href="style.css?v=20261139">
+  <link rel="stylesheet" href="style.css?v=20261205">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js" defer></script>
-  <script src="../shared/pwa.js?v=20261139" defer></script>
-  <script src="../shared/token.js?v=20261139" defer></script>
-  <script src="app.js?v=20261139" defer></script>
+  <script src="../shared/pwa.js?v=20261205" defer></script>
+  <script src="app.js?v=20261205" defer></script>
 </head>
 <body>
-
-  <section id="login" class="login" hidden>
-    <form id="login-form" class="card login-card" autocomplete="off" novalidate>
-      <div class="logo">
-        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 6 10v13c0 11 7.6 19.4 18 22 10.4-2.6 18-11 18-22V10L24 3Z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M14 25h7l3-7 4 13 3-6h3" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <div><strong>PHANTOM</strong><span>GARUDA Operation · Kontrol Robot</span></div>
-      </div>
-      <h1 class="login-title">Masukkan Token Ubidots</h1>
-      <p class="muted login-note">Token hanya disimpan di browser ini dan dipakai bersama Beranda, Robot, dan Data Logger.</p>
-      <label class="field">
-        <span>Token Ubidots</span>
-        <div class="with-btn">
-          <input id="login-token" type="password" placeholder="BBUS-xxxxxxxx" spellcheck="false" autocapitalize="off" autocomplete="off">
-          <button type="button" class="btn ghost" id="login-reveal" aria-controls="login-token">Tampilkan</button>
-        </div>
-      </label>
-      <p id="login-error" class="error" role="alert" hidden></p>
-      <button type="submit" class="btn primary big" id="login-submit">Masuk</button>
-    </form>
-  </section>
 
   <div id="rotate" class="rotate" hidden>
     <div class="rotate-icon" aria-hidden="true">📱</div>
@@ -54,12 +34,10 @@
       <a class="icon-btn" href="../" aria-label="Kembali ke Beranda" title="Beranda">⌂</a>
       <strong class="brand">PHANTOM</strong>
       <div id="link" class="link offline" title="Data terakhir dari robot"><i></i><span id="link-text">—</span></div>
-      <div id="net" class="link net"><span id="net-text">REST</span></div>
+      <div id="net" class="link net"><span id="net-text">FIREBASE</span></div>
       <div id="banner" class="banner" role="status" hidden></div>
       <span id="clock" class="clock">--:--:--</span>
       <button type="button" class="icon-btn" id="btn-full" aria-label="Layar penuh" title="Layar penuh">⛶</button>
-      <a class="icon-btn" href="../pengaturan/" aria-label="Pengaturan: token, WiFi robot, kamera" title="Pengaturan: token, WiFi robot, kamera">🛠</a>
-      <button type="button" class="icon-btn token-btn" data-token-change aria-label="Ganti token" title="Ganti token">🔑<span class="lbl">Ganti token</span></button>
       <button type="button" class="icon-btn" id="btn-settings" aria-label="Pengaturan" title="Pengaturan">⚙</button>
     </header>
 
@@ -106,7 +84,7 @@
         <div class="wifi card" id="wifi-card" role="group" aria-label="WiFi Robot">
           <span id="wifi-sig" class="pill">WIFI ROBOT</span>
           <div class="wifi-info tiny" id="wifi-info">Robot offline / belum mengirim status WiFi</div>
-          <button type="button" class="btn wifi-btn" id="btn-ganti-wifi">GANTI WIFI / TOKEN</button>
+          <button type="button" class="btn wifi-btn" id="btn-ganti-wifi">GANTI WIFI</button>
         </div>
         <button type="button" id="estop" class="estop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg> STOP DARURAT</button>
       </section>
@@ -142,12 +120,9 @@
     <form id="settings-form" method="dialog" novalidate>
       <h2 tabindex="-1" autofocus>Pengaturan</h2>
       <div class="grid2">
-        <label class="field"><span>Device label</span><input id="set-device" type="text" required spellcheck="false" autocapitalize="off"></label>
-        <label class="field"><span>Interval baca data (detik)</span><input id="set-interval" type="number" min="1" max="60" step="0.5" required></label>
-        <label class="field"><span>Batas hotspot (°C)</span><input id="set-batas" type="number" min="25" max="300" step="0.5" required></label>
-        <span class="field note muted">Batas ini juga dikirim ke robot (variabel <code>batas_suhu</code>).</span>
+        <label class="field"><span>Alamat Firebase</span><input id="set-device" type="url" required spellcheck="false" autocapitalize="off"></label>
+        <span class="field note muted">Batas hotspot 45 °C diatur di program robot (aturan dosen).</span>
       </div>
-      <label class="field check"><input id="set-mqtt" type="checkbox"><span>Jalur cepat MQTT (WebSocket langsung ke broker Ubidots). Jika gagal, otomatis pakai REST.</span></label>
       <section class="servo-limits" aria-labelledby="servo-title">
         <h3 id="servo-title">Batas Servo</h3>
         <fieldset class="field">
@@ -190,16 +165,6 @@
         </fieldset>
       </div>
       <p id="settings-error" class="error" role="alert" hidden></p>
-      <fieldset class="field token-box">
-        <legend>Token Ubidots</legend>
-        <div class="with-btn">
-          <input id="set-token" type="password" placeholder="BBUS-xxxxxxxx" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Token Ubidots">
-          <button type="button" class="btn ghost" id="set-token-reveal">Lihat</button>
-        </div>
-        <button type="button" class="btn primary" id="set-token-test">Simpan &amp; tes</button>
-        <p id="set-token-msg" class="token-msg" role="status" hidden></p>
-        <p id="set-token-reminder" class="token-reminder" hidden></p>
-      </fieldset>
       <div class="dialog-actions">
         <button type="submit" value="save" class="btn primary">Simpan</button>
         <button type="submit" value="cancel" class="btn ghost" formnovalidate>Batal</button>
@@ -213,23 +178,23 @@
       <div class="riwayat-wrap">
         <table class="riwayat"><thead><tr><th>Jam</th><th>Jenis</th><th>Suhu</th><th>Kode</th><th>Status</th></tr></thead><tbody id="web-riwayat-body"></tbody></table>
       </div>
-      <p class="muted tiny">5 kiriman terakhir, dari nilai <code>fb_code</code>, <code>fb_jenis</code>, dan <code>fb_suhu</code> di Ubidots (jam WIB).</p>
+      <p class="muted tiny">5 kiriman terakhir dari status robot di Firebase (jam dari RTC robot).</p>
       <div class="dialog-actions"><button type="submit" value="close" class="btn primary">Tutup</button></div>
     </form>
   </dialog>
 
   <dialog id="ganti-wifi" class="sheet">
     <form method="dialog">
-      <h2>Ganti WiFi / token robot?</h2>
-      <p>Robot akan berhenti dan membuka WiFi <b>PHANTOM-Setup</b> (password <b>phantom13</b>).</p>
+      <h2>Ganti WiFi robot?</h2>
+      <p>Robot akan berhenti dan membuka WiFi <b>Phantom29</b> (password <b>Sibolga06</b>).</p>
       <ol class="steps">
-        <li>Sambungkan HP ke PHANTOM-Setup</li>
+        <li>Sambungkan HP ke Phantom29</li>
         <li>Buka 192.168.4.1 kalau halaman tidak muncul sendiri</li>
-        <li>Configure WiFi → pilih hotspot, isi password, isi Token Ubidots kalau ganti → Save</li>
+        <li>Configure WiFi → pilih hotspot, isi password → Save</li>
         <li>Robot restart dan online lagi</li>
       </ol>
       <div class="dialog-actions">
-        <button type="submit" value="ok" class="btn primary">Ya, buka PHANTOM-Setup</button>
+        <button type="submit" value="ok" class="btn primary">Ya, buka Phantom29</button>
         <button type="submit" value="cancel" class="btn ghost">Batal</button>
       </div>
     </form>
