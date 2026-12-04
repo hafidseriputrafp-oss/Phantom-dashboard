@@ -4,101 +4,167 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#070b12">
-  <title>Phantom Hub</title>
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Phantom Kontrol</title>
   <link rel="manifest" href="manifest.json">
-  <link rel="icon" href="icons/icon-192.png">
-  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="icon" href="../icons/icon-192.png">
+  <link rel="apple-touch-icon" href="../icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="PHANTOM">
+  <link rel="preconnect" href="https://phantom-team29-default-rtdb.asia-southeast1.firebasedatabase.app" crossorigin>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Rajdhani:wght@500;600;700&display=swap">
-  <link rel="stylesheet" href="shared/base.css?v=20261137">
-  <link rel="stylesheet" href="shared/hub.css?v=20261121">
-  <script src="shared/pwa.js?v=20261137" defer></script>
-  <script src="shared/token.js?v=20261137" defer></script>
-  <script src="shared/core.js?v=20261137" defer></script>
-  <script src="home.js?v=20261137" defer></script>
+  <link rel="stylesheet" href="style.css?v=20261205">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js" defer></script>
+  <script src="../shared/pwa.js?v=20261205" defer></script>
+  <script src="app.js?v=20261205" defer></script>
 </head>
 <body>
-  <section id="login" class="login" hidden>
-    <form id="login-form" class="card login-card" autocomplete="off" novalidate>
-      <div class="logo logo-lg">
-        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 6 10v13c0 11 7.6 19.4 18 22 10.4-2.6 18-11 18-22V10L24 3Z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M14 25h7l3-7 4 13 3-6h3" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <div><strong>PHANTOM</strong><span>Dashboard Hub</span></div>
-      </div>
-      <h1 class="login-title">Masukkan Token Ubidots</h1>
-      <p class="muted login-note">Token hanya disimpan di browser ini dan dipakai bersama Beranda, Robot, dan Data Logger.</p>
-      <label class="field">
-        <span>Token Ubidots</span>
-        <div class="with-btn">
-          <input id="login-token" type="password" placeholder="BBUS-xxxxxxxx" spellcheck="false" autocapitalize="off" autocomplete="off">
-          <button type="button" class="btn ghost" id="login-reveal" aria-controls="login-token">Tampilkan</button>
-        </div>
-      </label>
-      <p id="login-error" class="error" role="alert" hidden></p>
-      <button type="submit" class="btn primary big" id="login-submit">Masuk</button>
-    </form>
-  </section>
 
-  <div id="app" hidden>
-    <header class="topbar">
-      <div class="logo">
-        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 6 10v13c0 11 7.6 19.4 18 22 10.4-2.6 18-11 18-22V10L24 3Z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M14 25h7l3-7 4 13 3-6h3" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <div><strong>PHANTOM</strong><span>Dashboard Hub</span></div>
-      </div>
-      <div class="link-status cloud-pill" id="cloud-pill"><span class="dot"></span><span class="cloud-text">—</span></div>
-      <div class="clock" aria-label="Jam WIB"><span id="clock-time">--:--:--</span><small id="clock-date"></small></div>
-      <div class="top-actions">
-        <button class="btn ghost top-btn" type="button" data-token-change aria-label="Ganti token" title="Ganti token"><span aria-hidden="true">🔑</span><span class="lbl">Ganti token</span></button>
-        <a class="btn top-btn" href="pengaturan/" aria-label="Pengaturan: token, WiFi robot, kamera" title="Pengaturan: token, WiFi robot, kamera"><span aria-hidden="true">🛠</span><span class="lbl">Pengaturan</span></a>
-        <button class="btn top-btn settings-btn" id="open-settings" aria-label="Tampilan dan token" title="Tampilan & token"><span aria-hidden="true">⚙</span><span class="lbl">Tampilan</span></button>
-      </div>
+  <div id="rotate" class="rotate" hidden>
+    <div class="rotate-icon" aria-hidden="true">📱</div>
+    <p><strong>Putar HP ke landscape</strong><br><span class="muted">Semua kontrol muat satu layar tanpa scroll.</span></p>
+    <button type="button" class="btn ghost" id="rotate-skip">Tetap pakai portrait</button>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <header class="bar">
+      <a class="icon-btn" href="../" aria-label="Kembali ke Beranda" title="Beranda">⌂</a>
+      <strong class="brand">PHANTOM</strong>
+      <div id="link" class="link offline" title="Data terakhir dari robot"><i></i><span id="link-text">—</span></div>
+      <div id="net" class="link net"><span id="net-text">FIREBASE</span></div>
+      <div id="banner" class="banner" role="status" hidden></div>
+      <span id="clock" class="clock">--:--:--</span>
+      <button type="button" class="icon-btn" id="btn-full" aria-label="Layar penuh" title="Layar penuh">⛶</button>
+      <button type="button" class="icon-btn" id="btn-settings" aria-label="Pengaturan" title="Pengaturan">⚙</button>
     </header>
 
-    <div id="banner" class="banner" role="status" hidden></div>
-
-    <main class="hub-main">
-      <div class="toolbar">
-        <h1>Dashboard</h1>
-        <div class="toolbar-actions">
-          <button class="btn primary" id="add-dashboard">+ Tambah Dashboard</button>
-          <button class="btn install-btn" type="button" data-install hidden>📲 Pasang aplikasi</button>
-          <button class="btn ghost" id="restore-builtins" hidden>Pulihkan bawaan</button>
-          <button class="btn ghost" id="export-all">Export JSON</button>
-          <button class="btn ghost" id="import-all">Import JSON</button>
-          <input type="file" id="import-file" accept="application/json,.json" hidden>
+    <main class="deck">
+      <section class="col drive" aria-label="Maju mundur (ibu jari kiri)">
+        <div class="slider-card card">
+          <div class="row-head"><span>SPEED</span><output id="speed-out">—</output></div>
+          <form class="num-row" id="speed-form" data-var="speed" novalidate><button type="button" class="btn step" data-step-var="speed" data-step="-5" aria-label="Kurangi kecepatan 5">−5</button><input type="number" id="speed" inputmode="numeric" min="0" max="255" step="1" enterkeyhint="send" placeholder="0–255" aria-label="Kecepatan motor PWM 0 sampai 255"><button type="button" class="btn step" data-step-var="speed" data-step="5" aria-label="Tambah kecepatan 5">+5</button><button type="submit" class="btn send">KIRIM</button><small class="clamp-note" id="speed-note" role="status" hidden></small></form>
         </div>
-      </div>
-      <p id="install-hint" class="install-hint" role="status" hidden></p>
-      <div id="dash-grid" class="dash-grid"></div>
+        <div class="drive-state tiny" id="drive-state">GERAK: STOP</div>
+        <div class="ack tiny" id="ack-gerak" role="status" aria-live="polite"></div>
+        <div class="throttle">
+          <button type="button" class="pad-btn" data-dir="1" aria-label="Maju">▲<small>MAJU</small></button>
+          <button type="button" class="pad-btn" data-dir="2" aria-label="Mundur">▼<small>MUNDUR</small></button>
+        </div>
+      </section>
+
+      <section class="col monitor" aria-label="Monitoring">
+        <div class="temp card" id="temp-card">
+          <div class="row-head"><span>SUHU OBJEK</span><span id="temp-state" class="pill">—</span></div>
+          <div class="temp-val"><b id="temp-val">--.-</b><small>°C</small></div>
+          <div class="muted tiny" id="temp-sub">—</div>
+        </div>
+        <div class="chart-card card">
+          <canvas id="chart" aria-label="Grafik suhu objek"></canvas>
+          <p id="chart-fallback" class="muted tiny" hidden>Grafik tidak tersedia.</p>
+        </div>
+        <div class="web card" id="web-card">
+          <div class="row-head">
+            <span>WEB DOSEN</span>
+            <span id="web-hotspot" class="pill">HOTSPOT BELUM</span>
+          </div>
+          <div class="web-row tiny" id="web-data"><b>DATA SUHU</b> · belum ada kiriman</div>
+          <div class="web-row tiny" id="web-hs"><b>HOTSPOT</b> · belum ada kiriman</div>
+          <div class="web-last tiny warn" id="web-last" hidden></div>
+          <div class="web-riwayat-inline" id="web-riwayat-inline">
+            <table class="riwayat"><caption>Riwayat kiriman (5 terakhir)</caption><thead><tr><th>Jam</th><th>Jenis</th><th>Suhu</th><th>Kode</th><th>Status</th></tr></thead><tbody id="web-riwayat-inline-body"></tbody></table>
+          </div>
+          <div class="web-actions">
+            <button type="button" class="btn web-hist" id="btn-web-riwayat" aria-haspopup="dialog">Riwayat</button>
+            <button type="button" class="btn mini" id="btn-hotspot" disabled>KIRIM HOTSPOT (cadangan)</button>
+          </div>
+        </div>
+        <div class="wifi card" id="wifi-card" role="group" aria-label="WiFi Robot">
+          <span id="wifi-sig" class="pill">WIFI ROBOT</span>
+          <div class="wifi-info tiny" id="wifi-info">Robot offline / belum mengirim status WiFi</div>
+          <button type="button" class="btn wifi-btn" id="btn-ganti-wifi">GANTI WIFI</button>
+        </div>
+        <button type="button" id="estop" class="estop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg> STOP DARURAT</button>
+      </section>
+
+      <section class="col arm" aria-label="Belok dan servo (ibu jari kanan)">
+        <div class="servo card">
+          <div class="row-head"><span>LENGAN</span><output id="lengan-out">—</output></div>
+          <div class="presets" data-servo="lengan">
+            <button type="button" class="btn chip" data-preset="naik">NAIK</button>
+            <button type="button" class="btn chip two" data-preset="bawa">BAWA BARANG</button>
+            <button type="button" class="btn chip" data-preset="turun">TURUN</button>
+          </div>
+          <form class="num-row" id="lengan-form" data-var="lengan" novalidate><button type="button" class="btn step" data-step-var="lengan" data-step="-5" aria-label="Lengan naik 5 derajat">▲ Naik</button><input type="number" id="lengan" inputmode="numeric" min="0" max="110" step="1" enterkeyhint="send" placeholder="0–110" aria-label="Sudut lengan 0 sampai 110 derajat"><button type="button" class="btn step" data-step-var="lengan" data-step="5" aria-label="Lengan turun 5 derajat">▼ Turun</button><button type="submit" class="btn send">KIRIM</button><small class="clamp-note" id="lengan-note" role="status" hidden></small></form>
+        </div>
+        <div class="servo card">
+          <div class="row-head"><span>CAPIT</span><output id="capit-out">—</output></div>
+          <div class="presets" data-servo="capit">
+            <button type="button" class="btn chip" data-preset="buka">BUKA</button>
+            <button type="button" class="btn chip" data-preset="tutup">TUTUP</button>
+          </div>
+          <form class="num-row" id="capit-form" data-var="capit" novalidate><button type="button" class="btn step" data-step-var="capit" data-step="-5" aria-label="Capit buka 5 derajat">Buka</button><input type="number" id="capit" inputmode="numeric" min="25" max="120" step="1" enterkeyhint="send" placeholder="25–120" aria-label="Sudut capit 25 sampai 120 derajat"><button type="button" class="btn step" data-step-var="capit" data-step="5" aria-label="Capit tutup 5 derajat">Tutup</button><button type="submit" class="btn send">KIRIM</button><small class="clamp-note" id="capit-note" role="status" hidden></small></form>
+        </div>
+        <div class="ack tiny" id="ack-servo" role="status" aria-live="polite"></div>
+        <div class="steer">
+          <button type="button" class="pad-btn" data-dir="3" aria-label="Kiri">◀<small>KIRI</small></button>
+          <button type="button" class="pad-btn" data-dir="4" aria-label="Kanan">▶<small>KANAN</small></button>
+        </div>
+      </section>
     </main>
   </div>
 
   <dialog id="settings" class="sheet">
-    <form id="settings-form" method="dialog">
-      <h2>Pengaturan</h2>
-      <fieldset class="field">
-        <legend>Tema warna</legend>
-        <div class="swatches" id="theme-swatches"></div>
-      </fieldset>
-      <fieldset class="field">
-        <legend>Mode tampilan</legend>
-        <div class="segmented">
-          <label class="seg"><input type="radio" name="mode" value="dark"><span>🌙 Gelap</span></label>
-          <label class="seg"><input type="radio" name="mode" value="light"><span>☀️ Terang</span></label>
+    <form id="settings-form" method="dialog" novalidate>
+      <h2 tabindex="-1" autofocus>Pengaturan</h2>
+      <div class="grid2">
+        <label class="field"><span>Alamat Firebase</span><input id="set-device" type="url" required spellcheck="false" autocapitalize="off"></label>
+        <span class="field note muted">Batas hotspot 45 °C diatur di program robot (aturan dosen).</span>
+      </div>
+      <section class="servo-limits" aria-labelledby="servo-title">
+        <h3 id="servo-title">Batas Servo</h3>
+        <fieldset class="field">
+          <legend>Lengan (°)</legend>
+          <div class="grid5">
+          <label><span>MIN</span><input name="lengan-min" type="number" inputmode="numeric" min="0" max="180" step="1"></label>
+          <label><span>MAX</span><input name="lengan-max" type="number" inputmode="numeric" min="0" max="180" step="1"></label>
+          <label><span>NAIK</span><input name="lengan-naik" type="number" inputmode="numeric" min="0" max="180" step="1"></label>
+          <label><span>BAWA BARANG</span><input name="lengan-bawa" type="number" inputmode="numeric" min="0" max="180" step="1"></label>
+          <label><span>TURUN</span><input name="lengan-turun" type="number" inputmode="numeric" min="0" max="180" step="1"></label>
+          </div>
+        </fieldset>
+        <fieldset class="field">
+          <legend>Capit (°)</legend>
+          <div class="grid5">
+          <label><span>MIN</span><input name="capit-min" type="number" inputmode="numeric" min="0" max="180" step="1"></label>
+          <label><span>MAX</span><input name="capit-max" type="number" inputmode="numeric" min="0" max="180" step="1"></label>
+          <label><span>BUKA</span><input name="capit-buka" type="number" inputmode="numeric" min="0" max="180" step="1"></label>
+          <label><span>TUTUP</span><input name="capit-tutup" type="number" inputmode="numeric" min="0" max="180" step="1"></label>
+          </div>
+        </fieldset>
+        <p id="servo-msg" class="error" role="alert" hidden></p>
+        <div class="servo-actions">
+          <button type="button" class="btn primary" id="servo-save">SIMPAN</button>
+          <button type="button" class="btn ghost" id="servo-reset">RESET DEFAULT</button>
         </div>
-      </fieldset>
-      <fieldset class="field token-box">
-        <legend>Token Ubidots</legend>
-        <div class="with-btn">
-          <input id="set-token" type="password" placeholder="BBUS-xxxxxxxx" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Token Ubidots">
-          <button type="button" class="btn ghost" id="set-token-reveal">Lihat</button>
-        </div>
-        <button type="button" class="btn primary" id="set-token-test">Simpan &amp; tes</button>
-        <p id="set-token-msg" class="token-msg" role="status" hidden></p>
-        <p id="set-token-reminder" class="token-reminder" hidden></p>
-      </fieldset>
+        <p class="servo-note muted">Batas di firmware (LENGAN_MIN/MAX, CAPIT_MIN/MAX) tetap berlaku. Angka di luar batas firmware akan dipotong oleh robot.</p>
+      </section>
+      <div class="grid2">
+        <fieldset class="field">
+          <legend>Tema warna</legend>
+          <div class="swatches" id="theme-swatches"></div>
+        </fieldset>
+        <fieldset class="field">
+          <legend>Mode tampilan</legend>
+          <div class="segmented">
+            <label class="seg"><input type="radio" name="mode" value="dark"><span>🌙 Gelap</span></label>
+            <label class="seg"><input type="radio" name="mode" value="light"><span>☀️ Terang</span></label>
+          </div>
+        </fieldset>
+      </div>
+      <p id="settings-error" class="error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button type="submit" value="save" class="btn primary">Simpan</button>
         <button type="submit" value="cancel" class="btn ghost" formnovalidate>Batal</button>
@@ -106,34 +172,31 @@
     </form>
   </dialog>
 
-  <dialog id="dash-dialog" class="sheet">
-    <form id="dash-form" method="dialog" novalidate>
-      <h2 id="dash-dialog-title">Tambah Dashboard</h2>
-      <div class="form-grid">
-        <label class="field full"><span>Nama</span><input name="name" type="text" maxlength="40" required></label>
-        <label class="field"><span>Ikon (emoji)</span><input name="icon" type="text" maxlength="4"></label>
-        <label class="field" id="dash-device-field"><span>Device label utama</span><input name="device" type="text" spellcheck="false" autocapitalize="off" placeholder="mis. logger"></label>
-        <label class="field full" id="dash-template-field"><span>Mulai dari</span>
-          <select name="template">
-            <option value="empty">Kosong</option>
-            <option value="logger">Salinan preset Data Logger</option>
-          </select>
-        </label>
-      </div>
-      <p class="hint" id="dash-device-hint" hidden>Device robot diatur di halaman Robot → ⚙ Pengaturan.</p>
-      <p id="dash-error" class="error" role="alert" hidden></p>
-      <div class="dialog-actions">
-        <button type="submit" value="save" class="btn primary">Simpan</button>
-        <button type="submit" value="cancel" class="btn ghost" formnovalidate>Batal</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog id="actions" class="sheet">
+  <dialog id="web-riwayat" class="sheet">
     <form method="dialog">
-      <h2 id="actions-title">Dashboard</h2>
-      <div class="action-list" id="action-list"></div>
-      <div class="dialog-actions" style="grid-template-columns: 1fr"><button value="cancel" class="btn ghost">Tutup</button></div>
+      <h2>Riwayat kiriman ke web dosen</h2>
+      <div class="riwayat-wrap">
+        <table class="riwayat"><thead><tr><th>Jam</th><th>Jenis</th><th>Suhu</th><th>Kode</th><th>Status</th></tr></thead><tbody id="web-riwayat-body"></tbody></table>
+      </div>
+      <p class="muted tiny">5 kiriman terakhir dari status robot di Firebase (jam dari RTC robot).</p>
+      <div class="dialog-actions"><button type="submit" value="close" class="btn primary">Tutup</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="ganti-wifi" class="sheet">
+    <form method="dialog">
+      <h2>Ganti WiFi robot?</h2>
+      <p>Robot akan berhenti dan membuka WiFi <b>Phantom29</b> (password <b>Sibolga06</b>).</p>
+      <ol class="steps">
+        <li>Sambungkan HP ke Phantom29</li>
+        <li>Buka 192.168.4.1 kalau halaman tidak muncul sendiri</li>
+        <li>Configure WiFi → pilih hotspot, isi password → Save</li>
+        <li>Robot restart dan online lagi</li>
+      </ol>
+      <div class="dialog-actions">
+        <button type="submit" value="ok" class="btn primary">Ya, buka Phantom29</button>
+        <button type="submit" value="cancel" class="btn ghost">Batal</button>
+      </div>
     </form>
   </dialog>
 
